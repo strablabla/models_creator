@@ -257,3 +257,31 @@ a { color: var(--accent); }
 .v3d-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: var(--muted); pointer-events: none; }
 .v3d-help { position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: var(--muted); pointer-events: none; }
+
+/* ---------- Processing ---------- */
+.proc-bar { margin-bottom: 12px; }
+.track { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+#tk-form { width: 340px; display: flex; flex-direction: column; gap: 10px; }
+#tk-form h2 { margin: 0 0 4px; }
+#tk-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+#tk-form label .row select { flex: 1; min-width: 0; }
+#tk-form .seg button { flex: 1; }
+#tk-form .note { margin: 0; }
+.tk-view { display: flex; flex-direction: column; gap: 8px; }
+#tk-stage { position: relative; background: #000; border-radius: 8px; overflow: hidden; min-height: 260px;
+  display: flex; align-items: center; justify-content: center; }
+#tk-canvas { display: block; cursor: crosshair; }
+#tk-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.tk-bar { border-radius: 8px; flex-wrap: wrap; }
+.tk-bar #tk-t { flex: 1; min-width: 120px; width: auto; }
+.tk-bar label { display: flex; gap: 5px; align-items: center; }
+.tk-tracks-head h3 { margin: 0; }
+.tk-table-wrap { max-height: 260px; overflow: auto; }
+.tk-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.tk-table th { position: sticky; top: 0; background: var(--panel); text-align: right; color: var(--muted);
+  font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.tk-table td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--line); }
+.tk-table th:first-child, .tk-table td:first-child { text-align: left; }
+.tk-table tr.sel td { background: var(--panel2); }
+.tk-table tbody tr { cursor: pointer; }
+.tk-table .sw2 { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }

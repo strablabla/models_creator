@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from . import inference, nnunet_backend, settings, storage, sysinfo, volumes
+from . import inference, nnunet_backend, settings, storage, sysinfo, tracking, volumes
 from .training import pick_device, trainer
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -524,3 +524,50 @@ def session3d_to_dataset(sid: str, dataset: str = Body(..., embed=True)):
     if storage.dataset_dir(dataset).exists():
         raise HTTPException(409, f"{dataset!r} is a 2D dataset")
     return {"added": _guard(nnunet_backend.session_to_dataset, sid, dataset)}
+
+
+# ---------------- processing: tracking ----------------
+
+class TrackConfig(BaseModel):
+    source: str
+    method: str = "hungarian"
+    max_dist: float = Field(30.0, gt=0)
+    max_gap: int = Field(0, ge=0, le=100)
+    min_size: int = Field(10, ge=1)
+    min_length: int = Field(2, ge=1)
+    cls: int = Field(0, ge=0)
+    sigma_acc: float = Field(2.0, gt=0)
+    sigma_meas: float = Field(2.0, gt=0)
+
+
+@app.get("/api/tracking/sources")
+def tracking_sources():
+    return tracking.list_sources()
+
+
+@app.post("/api/tracking/run")
+def tracking_run(cfg: TrackConfig):
+    return _guard(tracking.run, cfg.source, cfg.method, cfg.max_dist, cfg.max_gap, cfg.min_size,
+                  cfg.min_length, cfg.cls, cfg.sigma_acc, cfg.sigma_meas)
+
+
+@app.get("/api/tracking/result")
+def tracking_result(source: str):
+    return _guard(tracking.result, source)
+
+
+@app.get("/api/tracking/image/{t}")
+def tracking_image(t: int, source: str):
+    return Response(_guard(tracking.frame_image, source, t), media_type="image/png", headers=NO_CACHE)
+
+
+@app.get("/api/tracking/overlay/{t}")
+def tracking_overlay(t: int, source: str):
+    return Response(_guard(tracking.overlay, source, t), media_type="image/png", headers=NO_CACHE)
+
+
+@app.get("/api/tracking/csv")
+def tracking_csv(source: str):
+    data = _guard(tracking.to_csv, source)
+    fname = "tracks_" + source.replace(":", "_") + ".csv"
+    return Response(data, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{fname}"'})

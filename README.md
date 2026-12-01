@@ -138,6 +138,42 @@ mirrored volumes and averages them: a little more accurate, up to 8 times slower
 download as a zip of label TIFFs (one value per class, listed in `classes.txt`), or go into
 a 3D dataset to be corrected in Annotation 3D. The 3D button shows the predicted surfaces.
 
+**Processing**: processings of the masks, after inference. The first one is **Tracking**: it
+follows the objects of a sequence from frame to frame. A sequence is an inference session
+(the images or volumes predicted together) or a dataset (its masks), its frames in name
+order (`frame_01`, `frame_02`… or `t1`, `t2`…). The objects of a frame are the connected
+components of its mask (in 3D, of one class or of all), smaller ones than "Min object size"
+left out; each is placed at its centroid. Three ways of linking them:
+
+- *Nearest*: nearest neighbours, step by step: the closest pair (track, object) is linked
+  first, then the closest among those left, and so on. Simple; identities may swap when two
+  objects come close.
+- *Hungarian*: the links of a frame are chosen together, by the Hungarian algorithm: as many
+  objects as possible, then the smallest sum of squared distances. Better with dense
+  objects.
+- *Kalman*: a Kalman filter per track, at constant velocity, predicts where its object will
+  be; predictions and objects are then paired by the Hungarian algorithm. Objects that cross
+  keep their identity. "Acceleration σ" is how much the velocity may change from one frame
+  to the next, "Measurement σ" the error of the centroids (pixels).
+
+An object farther than "Max distance" from a track (its last position, or the Kalman
+prediction) is not linked to it. A track may miss up to "Max gap" frames (an object not
+detected, or merged with another for a moment). An object linked to no track starts a new
+one. Tracks shorter than "Min track length" are left out, their objects gray. The view
+shows each frame with its objects in the color of their track, the trails and the IDs; ← →
+change frame, Space plays. A click on an object or a row of the table selects its track.
+The table gives for each track its frames, its path, net displacement and speed (pixels
+per frame) and the mean size of its object. Download (CSV) saves every point (track, frame,
+x, y, size, and the Kalman estimate). With 3D volumes the objects and distances are in 3D (z
+in X pixels, from the spacing), and the view is a projection along Z. The last result of
+each sequence is kept, in `data/processing/tracking/`.
+
+`data_examples/suivi_2d/` is a sequence to try it, to drop in Data: 30 frames with their
+masks, small cells wandering, three pairs of fast ones that cross, one that leaves the
+field, one that enters, and one missing from a mask for a frame. With the default
+parameters, Nearest and Hungarian give the same tracks there (the objects are sparse), and
+turn back where the cells of a pair cross, swapping them; Kalman follows them through.
+
 **Info**: the framework in use and the other one, their versions and builds (CPU or CUDA),
 the compute device and, when no GPU is used, why. For each GPU (through `nvidia-smi`): name,
 VRAM used and total, load, temperature, power, clocks and driver, refreshed every 2 s. Also
@@ -164,7 +200,8 @@ In `data/models/`, named after the model name given in Training (by default
   nnU-Net's command `nnUNetv2_predict_from_modelfolder -m <folder> -f 0 -chk checkpoint_best.pth`.
 
 The **Download** button of each model card in Training saves a copy elsewhere (a zip for
-nnU-Net). 3D datasets are in `data/volumes/` (`.npy` volumes and labels). `data/nnunet/` is
+nnU-Net). 3D datasets are in `data/volumes/` (`.npy` volumes and labels), tracking results in
+`data/processing/tracking/`. `data/nnunet/` is
 the work folder of the last nnU-Net training (its dataset in nnU-Net's format, the
 preprocessed data, `train.log`): it is emptied when the next one starts. `data/` (datasets,
 models, results, settings) is not versioned.
@@ -182,6 +219,7 @@ app/training.py    background training and metrics
 app/tf_backend.py  the same U-Net, training and prediction in TensorFlow / Keras
 app/inference.py   loading models and predicting
 app/volumes.py     3D datasets: reading TIFF and slice folders, labels, classes
+app/tracking.py    Processing > Tracking: objects of the masks, linking, results
 app/nnunet_backend.py  nnU-Net: training (dataset, worker process), models, 3D prediction
 app/nnunet_worker.py   the nnU-Net training process (plan, preprocess, train, export)
 app/settings.py    settings (data/settings.json)
