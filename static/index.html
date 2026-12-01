@@ -23,6 +23,7 @@
     <button data-tab="annotate3d">Annotation 3D</button>
     <button data-tab="train">Training</button>
     <button data-tab="infer">Inference</button>
+    <button data-tab="process">Processing</button>
     <button data-tab="info">Info</button>
     <button data-tab="settings">Settings</button>
   </nav>
@@ -315,6 +316,73 @@
   </div>
 </section>
 
+<!-- ======================= PROCESSING ======================= -->
+<section id="tab-process" class="tab">
+  <div class="row proc-bar">
+    <div class="group seg" id="proc-sub">
+      <button data-sub="tracking" class="active" title="Follow the objects of the masks from frame to frame">Tracking</button>
+    </div>
+  </div>
+
+  <div id="proc-tracking" class="proc-pane">
+    <div class="track">
+      <form id="tk-form" class="panel">
+        <h2>Tracking</h2>
+        <label>Source <span class="row"><select id="tk-source"></select>
+          <button type="button" id="tk-refresh" title="Refresh the list">↻</button></span></label>
+        <div id="tk-src-info" class="small muted"></div>
+        <label id="tk-class-row" class="hidden">Class <select id="tk-class"></select></label>
+        <div class="group seg" id="tk-method">
+          <button type="button" data-m="nearest">Nearest</button>
+          <button type="button" data-m="hungarian" class="active">Hungarian</button>
+          <button type="button" data-m="kalman">Kalman</button>
+        </div>
+        <div class="note small" id="tk-method-help"></div>
+        <div class="two">
+          <label title="An object farther than this from the track (its last position, or the Kalman prediction) is not linked to it">Max distance (px)
+            <input type="number" id="tk-dist" value="30" min="1" step="any"></label>
+          <label title="Frames an object may disappear for (not detected, or merged with another) and still keep its track">Max gap (frames)
+            <input type="number" id="tk-gap" value="1" min="0" max="100" step="1"></label>
+        </div>
+        <div class="two">
+          <label title="Smaller components of the mask are ignored (noise)">Min object size (px)
+            <input type="number" id="tk-minsize" value="10" min="1" step="1"></label>
+          <label title="Shorter tracks are left out (gray in the view)">Min track length (frames)
+            <input type="number" id="tk-minlen" value="3" min="1" step="1"></label>
+        </div>
+        <div class="two tk-kalman hidden">
+          <label title="How much the velocity may change from one frame to the next (px / frame²). Larger: follows turns better, but smooths less">Acceleration σ
+            <input type="number" id="tk-sacc" value="2" min="0.01" step="any"></label>
+          <label title="Error of the measured centroids (px). Larger: smoother tracks, slower to follow">Measurement σ
+            <input type="number" id="tk-smeas" value="2" min="0.01" step="any"></label>
+        </div>
+        <div class="row"><button type="submit" class="primary" id="tk-run">Track</button></div>
+        <div id="tk-msg" class="msg"></div>
+      </form>
+
+      <div class="panel grow tk-view">
+        <div class="metrics" id="tk-metrics"></div>
+        <div id="tk-stage"><canvas id="tk-canvas"></canvas><div id="tk-empty" class="muted">Choose a source and press Track.</div></div>
+        <div class="statusbar tk-bar">
+          <button id="tk-prev" title="Previous frame (←)">◀</button>
+          <button id="tk-play" title="Play / pause (Space)">▶</button>
+          <button id="tk-next" title="Next frame (→)">▶</button>
+          <input type="range" id="tk-t" min="0" max="0" value="0">
+          <span id="tk-t-v" class="mono small"></span>
+          <label class="small" title="Trail behind each object">Trail <select id="tk-trail">
+            <option value="0">none</option><option value="5">5</option><option value="20" selected>20</option><option value="100000">all</option></select></label>
+          <label class="small">Opacity <input type="range" id="tk-opacity" min="0" max="100" value="45"></label>
+          <label class="small"><input type="checkbox" id="tk-ids" checked> IDs</label>
+          <label class="small hidden" id="tk-kf-row" title="Draw the trails with the positions estimated by the Kalman filter instead of the measured centroids"><input type="checkbox" id="tk-kf"> Kalman estimate</label>
+        </div>
+        <div class="row tk-tracks-head"><h3>Tracks</h3><span id="tk-sel" class="small muted"></span><span class="spacer"></span>
+          <button id="tk-csv" title="Download every point of every track">Download (CSV)</button></div>
+        <div class="tk-table-wrap"><table class="tk-table" id="tk-table"></table></div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ======================= INFO ======================= -->
 <section id="tab-info" class="tab">
   <div class="info-grid">
@@ -379,6 +447,7 @@
 <script src="/static/train.js"></script>
 <script src="/static/infer.js"></script>
 <script src="/static/infer3d.js"></script>
+<script src="/static/processing.js"></script>
 <script src="/static/info.js"></script>
 <script src="/static/settings.js"></script>
 </body>
