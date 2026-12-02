@@ -38,7 +38,8 @@ def pick_device():
 
 
 def load_pair(ds_dir: Path, item: str):
-    img = np.asarray(Image.open(ds_dir / "imgs" / f"{item}.png").convert("RGB"), dtype=np.uint8)
+    """(H, W, N) uint8 image (N = 3 for RGB, else its channels) and bool mask."""
+    img = storage.image_array(ds_dir, item)
     mpath = ds_dir / "masks" / f"{item}.png"
     if mpath.exists():
         mask = np.asarray(Image.open(mpath).convert("L")) > 127
@@ -53,7 +54,7 @@ def augment(img, mask):
     if random.random() < 0.5:
         img, mask = img[:, ::-1], mask[:, ::-1]
     if random.random() < 0.5:
-        # brightness / contrast jitter
+        # brightness / contrast jitter (the same for every channel)
         a = random.uniform(0.8, 1.2)
         b = random.uniform(-20, 20)
         img = np.clip(img.astype(np.float32) * a + b, 0, 255).astype(np.uint8)
@@ -188,11 +189,15 @@ class Trainer:
             val, train = names[:n_val], names[n_val:]
         else:
             val, train = names, names
+        cfg["in_channels"] = storage.channels_of(ds_dir) or 3
         cache = {}
 
         def get(name):
             if name not in cache:
                 cache[name] = load_pair(ds_dir, name)
+                if cache[name][0].shape[2] != cfg["in_channels"]:
+                    raise RuntimeError(f"{name} has {cache[name][0].shape[2]} channel(s), "
+                                       f"the other images {cfg['in_channels']}")
             return cache[name]
 
         def batch(names_, aug):
@@ -236,14 +241,15 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
     apply_torch_threads()
     device = pick_device()
     torch.manual_seed(cfg.get("seed", 0))
-    model = UNet(base=cfg["base"], depth=cfg["depth"]).to(device)
+    model = UNet(in_channels=cfg.get("in_channels", 3), base=cfg["base"], depth=cfg["depth"]).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(cfg["epochs"], 1))
     bs = cfg["batch_size"]
     batches = (len(train) + bs - 1) // bs
     trainer.set(state="running", device=f"PyTorch {torch.__version__} · {device}", n_train=len(train),
                 n_val=len(val), params=count_parameters(model), batches=batches,
-                message=f"{len(train)} training images, {len(val)} validation images")
+                message=f"{len(train)} training images, {len(val)} validation images"
+                        + (f", {cfg['in_channels']} channels" if cfg.get("in_channels", 3) != 3 else ""))
     out_path = storage.MODELS / f"{cfg['model_name']}.pt"
 
     def save(best, history):

@@ -18,7 +18,7 @@
       value: m.name,
       label: m.framework === 'nnunet'
         ? `${m.name} · nnU-Net 3D` + (m.best ? ` (Dice ${fmtPct(m.validation?.dice ?? m.best.val.ema_dice)})` : '')
-        : `${m.name} · ${FRAMEWORK_NAMES[m.framework] || ''}` + (m.best ? ` (recall ${fmtPct(m.best.val.recall)})` : ''),
+        : `${m.name} · ${FRAMEWORK_NAMES[m.framework] || ''}` + (m.config?.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} ch` : '') + (m.best ? ` (recall ${fmtPct(m.best.val.recall)})` : ''),
     })), $('#inf-model').value, 'No model — train one or drop a model file');
     applyMode();
   });

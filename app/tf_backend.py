@@ -97,7 +97,8 @@ def train(trainer, cfg, train_names, val_names, batch, rng):
     from .training import Counts
 
     tf.keras.utils.set_random_seed(cfg.get("seed", 0))
-    model = build_unet(cfg["base"], cfg["depth"])
+    n_in = cfg.get("in_channels", 3)
+    model = build_unet(cfg["base"], cfg["depth"], in_channels=n_in)
     bs = cfg["batch_size"]
     batches = (len(train_names) + bs - 1) // bs
     # cosine decay over the whole training, as the PyTorch side does per epoch
@@ -128,7 +129,7 @@ def train(trainer, cfg, train_names, val_names, batch, rng):
         model.save(tmp)
         tmp.replace(out_path)
         meta = trainer.meta(cfg, best, history)
-        meta["config"] = {"in_channels": 3, "out_channels": 1, "base": cfg["base"], "depth": cfg["depth"]}
+        meta["config"] = {"in_channels": n_in, "out_channels": 1, "base": cfg["base"], "depth": cfg["depth"]}
         storage.model_meta_path(cfg["model_name"]).write_text(json.dumps(meta), encoding="utf-8")
         storage.remove_other_model_files(cfg["model_name"], keep=out_path)
 
@@ -158,7 +159,7 @@ def train(trainer, cfg, train_names, val_names, batch, rng):
 
 
 class KerasRunner:
-    """Prediction with a Keras model: 512x512 RGB in [0, 1] -> (H, W) bool mask."""
+    """Prediction with a Keras model: 512x512xN in [0, 1] -> (H, W) bool mask."""
 
     def __init__(self, path):
         # safe_mode (the default) refuses Lambda layers: a dropped file cannot run code

@@ -133,7 +133,7 @@ function datasetCard(d, is3d) {
   c.className = 'card';
   const what = is3d
     ? `${d.count} volume${d.count === 1 ? '' : 's'} · ${d.annotated} annotated · ${d.classes.length} class${d.classes.length === 1 ? '' : 'es'}`
-    : `${d.count} images · ${d.annotated} annotated`;
+    : `${d.count} images · ${d.annotated} annotated${d.channels && d.channels !== 3 ? ` · ${d.channels} channels` : ''}`;
   c.innerHTML = `
     <div class="title"></div>
     <div class="muted small">${what}</div>

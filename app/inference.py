@@ -30,7 +30,7 @@ def _unet_from_state_dict(sd):
 
 
 class TorchRunner:
-    """Prediction with a PyTorch model: 512x512 RGB in [0, 1] -> (H, W) bool mask."""
+    """Prediction with a PyTorch model: 512x512xN in [0, 1] -> (H, W) bool mask."""
 
     def __init__(self, model, device):
         self.model, self.device = model.eval().to(device), device
@@ -117,6 +117,17 @@ def predict(runner, img: Image.Image, threshold: float):
     return rgb, m, float(mask.mean())
 
 
+def predict_channels(runner, chans: np.ndarray, threshold: float):
+    """(N, H, W) uint8 image -> 0/255 mask of size (H, W), predicted at 512x512."""
+    h, w = chans.shape[1:]
+    small = storage.resize_channels(chans).transpose(1, 2, 0)
+    mask = runner(np.ascontiguousarray(small, dtype=np.float32) / 255.0, threshold)
+    m = Image.fromarray((mask * 255).astype(np.uint8), mode="L")
+    if m.size != (w, h):
+        m = m.resize((w, h), Image.NEAREST)
+    return m, float(mask.mean())
+
+
 def new_session():
     sid = uuid.uuid4().hex[:12]
     d = storage.INFERENCE / sid
@@ -135,7 +146,8 @@ def session_dir(sid: str) -> Path:
 
 
 def run_on_files(sid: str, model_path: Path, threshold: float, files):
-    runner, _ = load_model(model_path)
+    runner, info = load_model(model_path)
+    want = (info.get("config") or {}).get("in_channels")  # unknown for TorchScript
     d = session_dir(sid)
     results = []
     for filename, data in files:
@@ -144,11 +156,20 @@ def run_on_files(sid: str, model_path: Path, threshold: float, files):
         while (d / "imgs" / f"{stem}.png").exists():
             n += 1
             stem = f"{base}_{n}"
-        img = storage.open_image(data)
-        rgb, mask, cover = predict(runner, img, threshold)
-        rgb.save(d / "imgs" / f"{stem}.png")
+        chans = storage.read_channels(data)
+        n = 3 if chans is None else chans.shape[0]
+        if want and want != n:
+            raise ValueError(f"{filename} has {n} channel(s), the model takes {want}")
+        if chans is not None:
+            mask, cover = predict_channels(runner, chans, threshold)
+            np.save(d / "imgs" / f"{stem}.npy", chans)
+            shown = storage.composite(chans)
+        else:
+            shown, mask, cover = predict(runner, storage.open_image(data), threshold)
+        shown.save(d / "imgs" / f"{stem}.png")
         mask.save(d / "masks" / f"{stem}.png")
-        results.append({"name": stem, "width": rgb.width, "height": rgb.height, "coverage": cover})
+        results.append({"name": stem, "width": shown.width, "height": shown.height, "coverage": cover,
+                        "channels": n})
     return results
 
 

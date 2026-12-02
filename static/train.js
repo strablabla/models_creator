@@ -281,7 +281,7 @@
         ${b ? `<div class="small">epoch ${b.epoch} · EMA pseudo Dice ${fmtPct(b.val.ema_dice)}${m.validation && m.validation.dice != null ? ` · validation Dice ${fmtPct(m.validation.dice)}` : ''}</div>` : ''}`;
     }
     return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}" · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}${m.size_mb} MB
-          ${m.config ? `<br>${m.config.base} base filters, depth ${m.config.depth}` : ''}</div>
+          ${m.config ? `<br>${m.config.base} base filters, depth ${m.config.depth}${m.config.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} channels in` : ''}` : ''}</div>
         ${b ? `<div class="small">epoch ${b.epoch} · loss ${fmtNum(b.val.loss, 3)} · acc ${fmtPct(b.val.accuracy)} · recall ${fmtPct(b.val.recall)}</div>` : ''}`;
   }
 
