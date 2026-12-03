@@ -18,7 +18,7 @@
       value: m.name,
       label: m.framework === 'nnunet'
         ? `${m.name} · nnU-Net 3D` + (m.best ? ` (Dice ${fmtPct(m.validation?.dice ?? m.best.val.ema_dice)})` : '')
-        : `${m.name} · ${FRAMEWORK_NAMES[m.framework] || ''}` + (m.config?.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} ch` : '') + (m.best ? ` (recall ${fmtPct(m.best.val.recall)})` : ''),
+        : `${m.name} · ${FRAMEWORK_NAMES[m.framework] || ''}` + (m.config?.task === 'tracking' ? ' · tracking' : '') + (m.config?.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} ch` : '') + (m.best ? ` (recall ${fmtPct(m.best.val.recall)})` : ''),
     })), $('#inf-model').value, 'No model — train one or drop a model file');
     applyMode();
   });
@@ -110,14 +110,19 @@
     c.className = 'res';
     c.innerHTML = `<div class="frame"><img draggable="false"><canvas></canvas>
         <div class="split hidden"></div><span class="lbl l hidden" style="left:6px">image</span><span class="lbl r hidden" style="right:6px">prediction</span></div>
-      <div class="cap"><span class="nm"></span><span class="muted">${it.width}×${it.height} · ${(it.coverage * 100).toFixed(1)}%</span></div>`;
+      <div class="cap"><span class="nm"></span><span class="muted">${it.width}×${it.height} · ${it.tracks != null
+        ? `${it.tracks} track${it.tracks === 1 ? '' : 's'} <a href="#" class="tk-open" title="Open in Processing › Tracking: date by date, table, CSV">open</a>`
+        : (it.coverage * 100).toFixed(1) + '%'}</span></div>`;
     $('.nm', c).textContent = it.name;
     $('.nm', c).title = it.name;
     const base = `/api/inference/sessions/${st.sid}`;
     $('img', c).src = `${base}/imgs/${enc(it.name)}`;
     const m = new Image();
     m.onload = () => { c._mask = m; paint(c); };
-    m.src = `${base}/masks/${enc(it.name)}`;
+    // U-Net tracking: the tracks, each in its color, instead of the mask
+    c._tracks = it.tracks != null;
+    m.src = `${base}/${c._tracks ? 'tracks' : 'masks'}/${enc(it.name)}`;
+    if (c._tracks) $('.tk-open', c).addEventListener('click', e => { e.preventDefault(); showTab('process'); bus.emit('tk-open', it.source); });
     c._split = 0.5;
     const frame = $('.frame', c);
     let drag = false;
@@ -141,8 +146,13 @@
   function paint(c) {
     if (!c._mask) return;
     const cv = $('canvas', c);
-    colorize(c._mask, cv, st.show === 'mask');
-    cv.style.opacity = st.show === 'mask' ? 1 : $('#inf-opacity').value / 100;
+    if (c._tracks) {  // already in colors
+      cv.width = c._mask.naturalWidth; cv.height = c._mask.naturalHeight;
+      const x = cv.getContext('2d');
+      if (st.show === 'mask') { x.fillStyle = '#000'; x.fillRect(0, 0, cv.width, cv.height); } else x.clearRect(0, 0, cv.width, cv.height);
+      x.drawImage(c._mask, 0, 0);
+    } else colorize(c._mask, cv, st.show === 'mask');
+    cv.style.opacity = st.show === 'mask' || c._tracks ? 1 : $('#inf-opacity').value / 100;  // tracks: their colors as they are
     cv.style.display = st.show === 'image' ? 'none' : 'block';
     placeSplit(c);
   }
@@ -165,7 +175,7 @@
   function repaintAll() { $$('.res', resEl).forEach(paint); }
   function updateOpacity() {
     if (st.show === 'mask') return;
-    $$('.res canvas', resEl).forEach(cv => (cv.style.opacity = $('#inf-opacity').value / 100));
+    $$('.res', resEl).forEach(c => { if (!c._tracks) $('canvas', c).style.opacity = $('#inf-opacity').value / 100; });
   }
 
   function setMode(mode) {

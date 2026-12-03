@@ -3,6 +3,16 @@
 The data handling, the metrics and the status are shared; the model and the
 training steps come from PyTorch (here) or TensorFlow (tf_backend.py),
 whichever the settings name.
+
+Two tasks for 2D datasets:
+- segmentation: one mask per image (the classic U-Net);
+- tracking (PyTorch only), for images whose channels are dates: the network
+  looks at a window of 3 dates (t - 1, t, t + 1) and gives where the objects
+  are at t, and on their pixels their displacement (dx, dy) from t to t + 1.
+  The same network runs on every date, so each image of T dates gives T
+  examples, and a model works for any number of dates. The targets come from
+  the track labels of the dataset (masks/<item>.npy). Linking the objects
+  with those displacements is done by tracking.link_unet.
 """
 import random
 import threading
@@ -61,6 +71,90 @@ def augment(img, mask):
     return np.ascontiguousarray(img), np.ascontiguousarray(mask)
 
 
+DISP_SCALE = 16.0  # displacements are learnt in units of 16 px
+POS_WEIGHT = 10.0  # the objects of one date are few pixels: their errors count more
+
+
+def window(img: np.ndarray, t: int) -> np.ndarray:
+    """(H, W, T) image of T dates -> (H, W, 3): dates t - 1, t, t + 1 (the
+    first and last dates repeated at the ends)."""
+    T = img.shape[2]
+    return np.ascontiguousarray(img[:, :, [max(t - 1, 0), t, min(t + 1, T - 1)]])
+
+
+def tracking_sample(img, lab, t):
+    """Window of date t and the labels of t and t + 1 (none after the last)."""
+    nxt = lab[t + 1] if t + 1 < lab.shape[0] else np.zeros_like(lab[t])
+    return window(img, t), np.stack([lab[t], nxt])
+
+
+def load_tracks(ds_dir: Path, item: str):
+    """(H, W, N) uint8 image and (T, H, W) uint16 track labels."""
+    return storage.image_array(ds_dir, item), np.load(storage.labels_path(ds_dir, item))
+
+
+def augment_tracks(img, lab):
+    k = random.randint(0, 3)
+    img, lab = np.rot90(img, k, axes=(0, 1)), np.rot90(lab, k, axes=(1, 2))
+    if random.random() < 0.5:
+        img, lab = img[:, ::-1], lab[:, :, ::-1]
+    if random.random() < 0.5:
+        a = random.uniform(0.8, 1.2)
+        b = random.uniform(-20, 20)
+        img = np.clip(img.astype(np.float32) * a + b, 0, 255).astype(np.uint8)
+    return np.ascontiguousarray(img), np.ascontiguousarray(lab)
+
+
+def track_targets(lab: np.ndarray):
+    """(T, H, W) labels -> presence (T, H, W), displacement (T-1, 2, H, W) in
+    DISP_SCALE units and its weight (T-1, H, W): on the pixels of an object at
+    t, the move of its centroid from t to t + 1 (when it is there at t + 1).
+    Computed after the augmentation, so rotations and flips turn the vectors."""
+    T, H, W = lab.shape
+    presence = (lab > 0).astype(np.float32)
+    disp = np.zeros((T - 1, 2, H, W), np.float32)
+    weight = np.zeros((T - 1, H, W), np.float32)
+    n = int(lab.max())
+    if n == 0:
+        return presence, disp, weight
+    yy, xx = np.mgrid[0:H, 0:W]
+    cen = np.full((T, n + 1, 2), np.nan)
+    for t in range(T):
+        f = lab[t].ravel()
+        cnt = np.bincount(f, minlength=n + 1).astype(float)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            cen[t, :, 0] = np.bincount(f, xx.ravel(), n + 1) / cnt
+            cen[t, :, 1] = np.bincount(f, yy.ravel(), n + 1) / cnt
+    for t in range(T - 1):
+        move = cen[t + 1] - cen[t]  # (n + 1, 2), nan when absent at t or t + 1
+        ok = ~np.isnan(move).any(1)
+        ok[0] = False
+        move = np.where(ok[:, None], move, 0) / DISP_SCALE
+        disp[t, 0], disp[t, 1] = move[lab[t], 0], move[lab[t], 1]
+        weight[t] = ok[lab[t]]
+    return presence, disp, weight
+
+
+def tracks_to_tensors(pairs):
+    """pairs of (window (H, W, 3), labels of t and t + 1 (2, H, W))."""
+    x = torch.from_numpy(np.stack([p[0] for p in pairs])).permute(0, 3, 1, 2).float() / 255.0
+    tg = [track_targets(p[1]) for p in pairs]
+    return x, (torch.from_numpy(np.stack([t[0][:1] for t in tg])),
+               torch.from_numpy(np.stack([t[1] for t in tg])), torch.from_numpy(np.stack([t[2] for t in tg])))
+
+
+def tracking_loss(out, y):
+    presence, disp, weight = y
+    T = presence.shape[1]
+    logits = out[:, :T]
+    d = out[:, T:].reshape(disp.shape)
+    seg = (F.binary_cross_entropy_with_logits(logits, presence, pos_weight=torch.tensor(POS_WEIGHT, device=out.device))
+           + dice_loss(logits, presence))
+    err = (d - disp).abs().sum(2)  # L1 of (dx, dy), per pixel
+    reg = (err * weight).sum() / weight.sum().clamp(min=1)
+    return seg + reg
+
+
 def to_tensors(pairs):
     x = torch.from_numpy(np.stack([p[0] for p in pairs])).permute(0, 3, 1, 2).float() / 255.0
     y = torch.from_numpy(np.stack([p[1] for p in pairs])).unsqueeze(1).float()
@@ -81,6 +175,8 @@ class Counts:
         self.tp = self.fp = self.tn = self.fn = 0
         self.loss = 0.0
         self.n = 0
+        self.disp_err = 0.0  # tracking: summed error of the displacements (px)
+        self.disp_n = 0
 
     def add(self, tp, fp, tn, fn, loss, n):
         self.tp += int(tp)
@@ -96,9 +192,19 @@ class Counts:
         self.add((pred & t).sum(), (pred & ~t).sum(), (~pred & ~t).sum(), (~pred & t).sum(),
                  loss, target.shape[0])
 
+    def add_tracking(self, out, y, loss, threshold=0.5):
+        presence, disp, weight = y
+        T = presence.shape[1]
+        self.add_torch(out[:, :T], presence, loss, threshold)
+        d = out[:, T:].reshape(disp.shape)
+        err = torch.linalg.vector_norm(d - disp, dim=2) * DISP_SCALE
+        self.disp_err += float((err * weight).sum())
+        self.disp_n += int(weight.sum())
+
     def result(self):
         total = self.tp + self.fp + self.tn + self.fn
-        return {
+        extra = {"disp_err": self.disp_err / self.disp_n} if self.disp_n else {}
+        return extra | {
             "loss": self.loss / max(self.n, 1),
             "accuracy": (self.tp + self.tn) / max(total, 1),
             # no positive prediction at all: precision undefined, shown as 0
@@ -176,7 +282,14 @@ class Trainer:
             return train(self, cfg)
         ds_dir = storage.dataset_dir(cfg["dataset"])
         items = storage.list_items(cfg["dataset"])
-        if cfg.get("only_annotated", True):
+        tracking = cfg.get("task") == "tracking"
+        if tracking:
+            if cfg["framework"] != "pytorch":
+                raise RuntimeError("The U-Net tracking trains with PyTorch only (Settings)")
+            items = [i for i in items if storage.labels_path(ds_dir, i["name"]).exists()]
+            if not items:
+                raise RuntimeError("No image of this dataset has track labels (a TIFF mask of one page per date)")
+        elif cfg.get("only_annotated", True):
             items = [i for i in items if i["annotated"]]
         names = [i["name"] for i in items]
         if not names:
@@ -190,17 +303,31 @@ class Trainer:
         else:
             val, train = names, names
         cfg["in_channels"] = storage.channels_of(ds_dir) or 3
+        if tracking:
+            cfg["frames"] = int(np.load(storage.labels_path(ds_dir, names[0]), mmap_mode="r").shape[0])
+            if cfg["frames"] != cfg["in_channels"]:
+                raise RuntimeError(f"The images have {cfg['in_channels']} channels but their track labels "
+                                   f"{cfg['frames']} dates: for the U-Net tracking each channel is a date")
+            # one example per (image, date)
+            train = [(n, t) for n in train for t in range(cfg["frames"])]
+            val = [(n, t) for n in val for t in range(cfg["frames"])]
         cache = {}
 
         def get(name):
             if name not in cache:
-                cache[name] = load_pair(ds_dir, name)
+                cache[name] = (load_tracks if tracking else load_pair)(ds_dir, name)
                 if cache[name][0].shape[2] != cfg["in_channels"]:
                     raise RuntimeError(f"{name} has {cache[name][0].shape[2]} channel(s), "
                                        f"the other images {cfg['in_channels']}")
+                if tracking and cache[name][1].shape[0] != cfg["frames"]:
+                    raise RuntimeError(f"The track labels of {name} have {cache[name][1].shape[0]} dates, "
+                                       f"the others {cfg['frames']}")
             return cache[name]
 
         def batch(names_, aug):
+            if tracking:
+                pairs = [tracking_sample(*get(n), t) for n, t in names_]
+                return [augment_tracks(*p) for p in pairs] if aug else pairs
             pairs = [get(n) for n in names_]
             if aug:
                 pairs = [augment(*p) for p in pairs]
@@ -241,21 +368,40 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
     apply_torch_threads()
     device = pick_device()
     torch.manual_seed(cfg.get("seed", 0))
-    model = UNet(in_channels=cfg.get("in_channels", 3), base=cfg["base"], depth=cfg["depth"]).to(device)
+    tracking = cfg.get("task") == "tracking"
+    T = cfg.get("frames", 0)
+    # tracking: dates t - 1, t, t + 1 in; presence at t, dx, dy out
+    model = UNet(in_channels=3 if tracking else cfg.get("in_channels", 3), out_channels=3 if tracking else 1,
+                 base=cfg["base"], depth=cfg["depth"]).to(device)
+    to_t = tracks_to_tensors if tracking else to_tensors
+
+    def loss_fn(out, y):
+        if tracking:
+            return tracking_loss(out, y)
+        return F.binary_cross_entropy_with_logits(out, y) + dice_loss(out, y)
+
+    def count(c, out, y, loss):
+        (c.add_tracking if tracking else c.add_torch)(out, y, loss)
+
+    def dev(y):
+        return tuple(v.to(device) for v in y) if tracking else y.to(device)
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(cfg["epochs"], 1))
     bs = cfg["batch_size"]
     batches = (len(train) + bs - 1) // bs
     trainer.set(state="running", device=f"PyTorch {torch.__version__} · {device}", n_train=len(train),
                 n_val=len(val), params=count_parameters(model), batches=batches,
-                message=f"{len(train)} training images, {len(val)} validation images"
-                        + (f", {cfg['in_channels']} channels" if cfg.get("in_channels", 3) != 3 else ""))
+                message=(f"{len(train) // T} training images, {len(val) // T} validation images ({T} dates each)"
+                         if tracking else f"{len(train)} training images, {len(val)} validation images")
+                        + (f", {cfg['in_channels']} channels" if cfg.get("in_channels", 3) != 3 and not tracking else "")
+                        + (" · U-Net tracking, a window of 3 dates" if tracking else ""))
     out_path = storage.MODELS / f"{cfg['model_name']}.pt"
 
     def save(best, history):
         ckpt = {
             "format": "models_creator.unet.v1",
-            "config": model.config,
+            "config": dict(model.config, **({"task": "tracking", "frames": T, "window": 3, "disp_scale": DISP_SCALE}
+                                            if tracking else {})),
             "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
             "meta": trainer.meta(cfg, best, history),
         }
@@ -271,14 +417,14 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
         for b in range(batches):
             if trainer.stopping:
                 break
-            x, y = to_tensors(batch(train[b * bs:(b + 1) * bs], cfg.get("augment", True)))
-            x, y = x.to(device), y.to(device)
+            x, y = to_t(batch(train[b * bs:(b + 1) * bs], cfg.get("augment", True)))
+            x, y = x.to(device), dev(y)
             logits = model(x)
-            loss = F.binary_cross_entropy_with_logits(logits, y) + dice_loss(logits, y)
+            loss = loss_fn(logits, y)
             opt.zero_grad()
             loss.backward()
             opt.step()
-            tr.add_torch(logits.detach(), y, loss.item())
+            count(tr, logits.detach(), y, loss.item())
             trainer.set(epoch=epoch, batch=b + 1, batch_loss=loss.item())
         if trainer.stopping:
             break
@@ -287,11 +433,11 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
         va = Counts()
         with torch.no_grad():
             for b in range(0, len(val), bs):
-                x, y = to_tensors(batch(val[b:b + bs], False))
-                x, y = x.to(device), y.to(device)
+                x, y = to_t(batch(val[b:b + bs], False))
+                x, y = x.to(device), dev(y)
                 logits = model(x)
-                loss = F.binary_cross_entropy_with_logits(logits, y) + dice_loss(logits, y)
-                va.add_torch(logits, y, loss.item())
+                loss = loss_fn(logits, y)
+                count(va, logits, y, loss.item())
         trainer.end_epoch(epoch, tr, va, opt.param_groups[0]["lr"], save)
     return out_path
 

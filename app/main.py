@@ -273,6 +273,7 @@ class TrainConfig(BaseModel):
     augment: bool = True
     only_annotated: bool = True
     seed: int = 0
+    task: str = "segmentation"  # 2D: "segmentation" (a mask) or "tracking" (U-Net tracking)
     framework: str | None = None  # default: the one chosen in Settings; "nnunet" for a 3D dataset
     # nnU-Net only
     configuration: str = "3d_fullres"
@@ -284,6 +285,8 @@ class TrainConfig(BaseModel):
 
 @app.post("/api/train")
 def train(cfg: TrainConfig):
+    if cfg.task not in ("segmentation", "tracking"):
+        raise HTTPException(400, "task must be segmentation or tracking")
     try:
         trainer.start(cfg.model_dump())
     except RuntimeError as e:
@@ -430,7 +433,7 @@ async def predict(sid: str, model: str = Form(...), threshold: float = Form(0.5)
 
 @app.get("/api/inference/sessions/{sid}/{kind}/{item}")
 def session_file(sid: str, kind: str, item: str, size: int | None = None):
-    if kind not in ("imgs", "masks"):
+    if kind not in ("imgs", "masks", "tracks"):
         raise HTTPException(404)
     d = _guard(inference.session_dir, sid)
     _guard(storage.check_name, item)

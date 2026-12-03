@@ -43,6 +43,12 @@ class TorchRunner:
             return (torch.sigmoid(out[0, 0]) > threshold).cpu().numpy()
         return out[0].argmax(0).cpu().numpy() > 0
 
+    def raw(self, x_hwc):
+        """The outputs of the network, (C, H, W) float32."""
+        x = torch.from_numpy(x_hwc).permute(2, 0, 1).unsqueeze(0).to(self.device)
+        with torch.no_grad():
+            return self.model(x)[0].float().cpu().numpy()
+
 
 def load_model(path: Path):
     """Returns (runner, info). PyTorch files are read without unpickling
@@ -64,16 +70,21 @@ def load_model(path: Path):
             info["kind"] = "TorchScript"
         else:
             obj = torch.load(str(path), map_location="cpu", weights_only=True)
+            extra = {}
             if isinstance(obj, dict) and "state_dict" in obj:
                 sd = obj["state_dict"]
                 info["kind"] = "U-Net (PyTorch)"
+                cfg = obj.get("config") or {}
+                if cfg.get("task") == "tracking":
+                    extra = {k: cfg[k] for k in ("task", "frames", "window", "disp_scale")}
+                    info["kind"] = "U-Net tracking (PyTorch)"
             elif isinstance(obj, dict):
                 sd = obj
                 info["kind"] = "U-Net (PyTorch state_dict)"
             else:
                 raise ValueError("Unknown model format")
             model = _unet_from_state_dict(sd)
-            info["config"] = model.config
+            info["config"] = dict(model.config, **extra)
         info["framework"] = "pytorch"
         runner = TorchRunner(model, device)
     with _lock:
@@ -128,6 +139,42 @@ def predict_channels(runner, chans: np.ndarray, threshold: float):
     return m, float(mask.mean())
 
 
+def predict_tracking(runner, cfg: dict, chans: np.ndarray):
+    """(T, H, W) uint8 image of T dates -> presence (T, S, S) in [0, 1] and
+    displacements (T-1, 2, S, S) in px, at the 512x512 of the model: the
+    network runs on the window of each date."""
+    from .training import window
+    scale = cfg.get("disp_scale", 16.0)
+    img = storage.resize_channels(chans).transpose(1, 2, 0)
+    outs = [runner.raw(window(img, t).astype(np.float32) / 255.0) for t in range(img.shape[2])]
+    out = np.stack(outs)  # (T, 3, S, S)
+    presence = 1 / (1 + np.exp(-out[:, 0]))
+    return presence, out[:-1, 1:] * scale
+
+
+def run_tracking(sid: str, d: Path, stem: str, runner, cfg, chans, threshold):
+    """Predicts, keeps the prediction in tracks/<stem>.npz, links the objects
+    (tracking.run, method unet) and draws the tracks in tracks/<stem>.png.
+    Returns the mask of all the dates, the coverage and the tracking result."""
+    from . import tracking
+    presence, disp = predict_tracking(runner, cfg, chans)
+    disp[presence[:-1][:, None].repeat(2, 1) < 0.2] = 0  # meaningless on the background; compresses
+    (d / "tracks").mkdir(exist_ok=True)
+    np.savez_compressed(d / "tracks" / f"{stem}.npz", presence=(presence * 255).round().astype(np.uint8),
+                        disp=disp.astype(np.float16), threshold=np.float32(threshold))
+    res = tracking.run(f"tk2d:{sid}~{stem}", "unet", max_dist=30.0, min_size=10, min_length=2)
+    h, w = chans.shape[1:]
+    trace = tracking.trace_image(res["source"])
+    union = (presence > threshold).any(0)
+    if trace.size != (w, h):
+        trace = trace.resize((w, h), Image.NEAREST)
+    trace.save(d / "tracks" / f"{stem}.png")
+    mask = Image.fromarray(union.astype(np.uint8) * 255, "L")
+    if mask.size != (w, h):
+        mask = mask.resize((w, h), Image.NEAREST)
+    return mask, float(union.mean()), res
+
+
 def new_session():
     sid = uuid.uuid4().hex[:12]
     d = storage.INFERENCE / sid
@@ -147,7 +194,9 @@ def session_dir(sid: str) -> Path:
 
 def run_on_files(sid: str, model_path: Path, threshold: float, files):
     runner, info = load_model(model_path)
-    want = (info.get("config") or {}).get("in_channels")  # unknown for TorchScript
+    cfg = info.get("config") or {}
+    want = cfg.get("in_channels")  # unknown for TorchScript
+    tracking_model = cfg.get("task") == "tracking"
     d = session_dir(sid)
     results = []
     for filename, data in files:
@@ -158,9 +207,17 @@ def run_on_files(sid: str, model_path: Path, threshold: float, files):
             stem = f"{base}_{n}"
         chans = storage.read_channels(data)
         n = 3 if chans is None else chans.shape[0]
-        if want and want != n:
+        if want and want != n and not tracking_model:
             raise ValueError(f"{filename} has {n} channel(s), the model takes {want}")
-        if chans is not None:
+        extra = {}
+        if tracking_model:
+            if chans is None:
+                raise ValueError(f"{filename}: a U-Net tracking model takes a TIFF of several channels, one per date")
+            np.save(d / "imgs" / f"{stem}.npy", chans)
+            mask, cover, res = run_tracking(sid, d, stem, runner, cfg, chans, threshold)
+            shown = storage.composite(chans)
+            extra = {"tracks": len(res["tracks"]), "source": res["source"]}
+        elif chans is not None:
             mask, cover = predict_channels(runner, chans, threshold)
             np.save(d / "imgs" / f"{stem}.npy", chans)
             shown = storage.composite(chans)
@@ -169,7 +226,7 @@ def run_on_files(sid: str, model_path: Path, threshold: float, files):
         shown.save(d / "imgs" / f"{stem}.png")
         mask.save(d / "masks" / f"{stem}.png")
         results.append({"name": stem, "width": shown.width, "height": shown.height, "coverage": cover,
-                        "channels": n})
+                        "channels": n, **extra})
     return results
 
 
@@ -177,7 +234,7 @@ def zip_session(sid: str) -> bytes:
     d = session_dir(sid)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for sub in ("imgs", "masks"):
-            for p in sorted((d / sub).glob("*.png")):
+        for sub in ("imgs", "masks", "tracks"):
+            for p in sorted((d / sub).glob("*.png")) if (d / sub).exists() else []:
                 z.write(p, f"{sub}/{p.name}")
     return buf.getvalue()

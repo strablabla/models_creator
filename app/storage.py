@@ -6,6 +6,13 @@ holding 0 (background) or 255 (object). An image of N channels (a TIFF of
 uint8: that is what the model gets, the PNG (the channels in colors) being
 what Annotation shows. All the images of a dataset have the same number of
 channels.
+
+Track labels, for the U-Net tracking: a mask given as a TIFF of T pages (one
+per date) where each object has its number (0 = background, 1, 2...: the same
+number at every date) is stored as masks/<item>.npy, (T, 512, 512) uint16,
+beside the PNG mask (the objects of all the dates, unless a PNG mask of the
+same name was given too, e.g. their whole tracks). Annotation edits the PNG
+only.
 """
 import io
 import re
@@ -165,6 +172,7 @@ def list_datasets():
             "count": len(items),
             "annotated": sum(1 for i in items if i["annotated"]),
             "channels": channels_of(d) or 3,
+            "tracks": len(list((d / "masks").glob("*.npy"))) if (d / "masks").exists() else 0,
         })
     return out
 
@@ -211,11 +219,50 @@ def save_image(name: str, filename: str, data: bytes) -> str:
     return stem
 
 
+def read_labels(data: bytes) -> np.ndarray | None:
+    """A TIFF mask of T >= 2 pages (T, H, W) of object numbers, as uint16;
+    None for a mask of one page."""
+    if not is_tiff(data):
+        return None
+    import tifffile
+    with tifffile.TiffFile(io.BytesIO(data)) as tif:
+        series = tif.series[0]
+        axes = series.axes.upper()
+        if "Y" not in axes or "X" not in axes:
+            return None
+        arr = series.asarray()
+    arr = np.moveaxis(arr, [axes.index("Y"), axes.index("X")], [-2, -1])
+    arr = arr.reshape((-1,) + arr.shape[-2:])
+    if arr.shape[0] == 1:
+        return None
+    if arr.dtype.kind == "f" or arr.min() < 0 or arr.max() > 65535:
+        raise ValueError("track labels must be object numbers from 0 to 65535")
+    return arr.astype(np.uint16)
+
+
+def resize_labels(lab: np.ndarray, size=(SIZE, SIZE)) -> np.ndarray:
+    if lab.shape[1:] == (size[1], size[0]):
+        return lab
+    return np.stack([np.asarray(Image.fromarray(f.astype(np.int32)).resize(size, Image.NEAREST))
+                     for f in lab]).astype(np.uint16)
+
+
+def labels_path(d: Path, item: str) -> Path:
+    return d / "masks" / f"{item}.npy"
+
+
 def save_uploaded_mask(name: str, filename: str, data: bytes) -> str:
     """Kept apart until `finalize` pairs it with its image."""
     d = dataset_dir(name)
     (d / "_masks_in").mkdir(parents=True, exist_ok=True)
     stem = clean_stem(filename)
+    lab = read_labels(data)
+    if lab is not None:
+        lab = resize_labels(lab)
+        np.save(d / "_masks_in" / f"{stem}.npy", lab)
+        # the PNG of the item, unless a PNG mask is given for it
+        Image.fromarray((lab.max(0) > 0).astype(np.uint8) * 255).save(d / "_masks_in" / f"{stem}.union.png")
+        return stem
     mask = to_mask(open_image(data))
     if mask.size != (SIZE, SIZE):
         mask = mask.resize((SIZE, SIZE), Image.NEAREST)
@@ -249,12 +296,24 @@ def finalize(name: str):
     paired = orphans = 0
     if incoming.exists():
         for m in incoming.glob("*.png"):
+            if m.name.endswith(".union.png"):
+                continue
             target = match_mask(m.stem, stems)
             if target:
                 shutil.move(str(m), masks / f"{target}.png")
                 paired += 1
             else:
                 orphans += 1
+        for m in incoming.glob("*.npy"):  # track labels
+            target = match_mask(m.stem, stems)
+            if not target:
+                orphans += 1
+                continue
+            shutil.move(str(m), labels_path(d, target))
+            paired += 1
+            png = masks / f"{target}.png"
+            if not png.exists() or not np.asarray(Image.open(png)).any():
+                shutil.move(str(incoming / f"{m.stem}.union.png"), png)
         shutil.rmtree(incoming, ignore_errors=True)
     created = 0
     black = Image.new("L", (SIZE, SIZE), 0)
@@ -283,6 +342,7 @@ def delete_item(name: str, item: str):
     for sub in ("imgs", "masks"):
         (d / sub / f"{item}.png").unlink(missing_ok=True)
     (d / "imgs" / f"{item}.npy").unlink(missing_ok=True)
+    labels_path(d, item).unlink(missing_ok=True)
 
 
 def delete_dataset(name: str):
