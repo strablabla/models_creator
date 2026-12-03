@@ -10,13 +10,23 @@ DEFAULTS = {
     "framework": "pytorch",   # pytorch | tensorflow: used for new trainings
     "device": "auto",         # auto (GPU when usable) | cpu
     "threads": 0,             # CPU threads, 0 = framework default
+    "network": "local",       # local (this computer only) | open (other computers too)
 }
 CHOICES = {
     "theme": ("dark", "light", "system"),
     "framework": ("pytorch", "tensorflow"),
     "device": ("auto", "cpu"),
+    "network": ("local", "open"),
 }
 _lock = threading.Lock()
+_network = None  # cached: read on every request by the access check
+
+
+def network() -> str:
+    global _network
+    if _network is None:
+        _network = get()["network"]
+    return _network
 
 
 def get() -> dict:
@@ -44,4 +54,6 @@ def update(changes: dict) -> dict:
         tmp = PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(cur, indent=2), encoding="utf-8")
         tmp.replace(PATH)
+    global _network
+    _network = cur["network"]
     return cur

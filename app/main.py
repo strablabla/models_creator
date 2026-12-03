@@ -14,12 +14,13 @@ import numpy as np
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from . import inference, nnunet_backend, settings, storage, sysinfo, tracking, volumes
+from . import inference, netaccess, nnunet_backend, settings, storage, sysinfo, tracking, volumes
 from .training import pick_device, trainer
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 app = FastAPI(title="Models creator")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.add_middleware(netaccess.AccessCheck)  # this computer only, unless Settings > Network says open
 
 NO_CACHE = {"Cache-Control": "no-store"}
 
@@ -397,7 +398,10 @@ def get_settings():
 
 
 @app.put("/api/settings")
-def put_settings(changes: dict = Body(...)):
+def put_settings(request: Request, changes: dict = Body(...)):
+    if "network" in changes and changes["network"] != settings.network() \
+            and not netaccess.is_local(request.client.host if request.client else None):
+        raise HTTPException(403, "Network access can only be changed on the computer the application runs on.")
     try:
         new = settings.update(changes)
     except ValueError as e:
@@ -406,6 +410,19 @@ def put_settings(changes: dict = Body(...)):
         from .training import apply_torch_threads
         apply_torch_threads()
     return new
+
+
+@app.get("/api/network")
+def get_network(request: Request):
+    """For Settings > Network: the addresses other computers can use."""
+    port = request.url.port or 80
+    names = [netaccess.socket.gethostname()] + netaccess.lan_addresses()
+    return {
+        "mode": settings.network(),
+        "listens_on_all": netaccess.listens_on_all(),
+        "client_is_local": netaccess.is_local(request.client.host if request.client else None),
+        "urls": [f"http://{n}:{port}/" for n in names],
+    }
 
 
 # ---------------- inference ----------------
