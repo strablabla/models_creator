@@ -11,12 +11,16 @@ three methods:
   of squared distances (Hungarian algorithm, scipy's linear_sum_assignment);
 - kalman: a Kalman filter with constant velocity per track predicts where its
   object will be; predictions and objects are then paired by the Hungarian
-  algorithm.
+  algorithm;
+- unet: for the output of a U-Net tracking model (an image of T dates): the
+  network gives, on the pixels of each object at t, its displacement to t + 1;
+  each track goes where its displacement points (see link_unet).
 
 Distances are in pixels (Z in X pixels, from the spacing). A track may miss up
 to max_gap frames; an object linked to no track starts a new one.
 
-Sources are inference sessions (2D and 3D) and datasets (their masks). The
+Sources are inference sessions (2D and 3D), datasets (their masks), and the
+images predicted by a U-Net tracking model (kind tk2d, one frame per date). The
 result of a source is kept in data/processing/tracking/<kind>_<id>/:
 result.json, and for each frame the components (uint16, projected along Z in
 3D) that the overlay colors by track.
@@ -44,13 +48,35 @@ KINDS = {
     "inf3d": "Inference 3D",
     "ds2d": "Dataset 2D",
     "ds3d": "Dataset 3D",
+    "tk2d": "U-Net tracking",
 }
-METHODS = ("nearest", "hungarian", "kalman")
+METHODS = ("nearest", "hungarian", "kalman", "unet")
 
 
 # ---------------- sources ----------------
 
+def _tk_split(sid: str) -> tuple[str, str]:
+    """tk2d ids are <session>~<image>."""
+    sess, _, item = sid.partition("~")
+    return sess, storage.check_name(item)
+
+
+def _tk_pred(sid: str) -> dict:
+    """What a U-Net tracking model predicted for an image: presence (T, S, S)
+    uint8 (probability x 255), disp (T-1, 2, S, S) in px, threshold."""
+    from .inference import session_dir
+    sess, item = _tk_split(sid)
+    p = session_dir(sess) / "tracks" / f"{item}.npz"
+    if not p.exists():
+        raise FileNotFoundError(sid)
+    with np.load(p) as z:
+        return {"presence": z["presence"], "disp": z["disp"].astype(np.float32), "threshold": float(z["threshold"])}
+
+
 def _source_dir(kind: str, sid: str) -> Path:
+    if kind == "tk2d":
+        from .inference import session_dir
+        return session_dir(_tk_split(sid)[0])
     if kind == "inf2d":
         from .inference import session_dir
         return session_dir(sid)
@@ -62,8 +88,11 @@ def _source_dir(kind: str, sid: str) -> Path:
     return d
 
 
-def _frames(kind: str, d: Path) -> list[str]:
+def _frames(kind: str, d: Path, sid: str = "") -> list[str]:
     """Names of the frames that have a mask, in natural name order."""
+    if kind == "tk2d":
+        with np.load(d / "tracks" / f"{_tk_split(sid)[1]}.npz") as z:
+            return [f"t={t}" for t in range(z["presence"].shape[0])]
     if kind in ("inf2d", "ds2d"):
         return [p.stem for p in sorted((d / "imgs").glob("*.png"), key=lambda p: storage.natural_key(p.stem))
                 if (d / "masks" / p.name).exists()]
@@ -89,6 +118,14 @@ def list_sources() -> list[dict]:
                         "frames": len(frames), "first": frames[0], "last": frames[-1], "classes": classes,
                         "dims": 3 if kind[-2:] == "3d" else 2, "mtime": mtime,
                         "tracked": (_result_dir(kind, d.name) / "result.json").exists()})
+    for d in storage.INFERENCE.iterdir():  # images predicted by a U-Net tracking model
+        for p in sorted((d / "tracks").glob("*.npz")) if (d / "tracks").exists() else []:
+            sid = f"{d.name}~{p.stem}"
+            frames = _frames("tk2d", d, sid)
+            out.append({"id": f"tk2d:{sid}", "kind": "tk2d", "kind_name": KINDS["tk2d"], "name": p.stem,
+                        "session": d.name, "frames": len(frames), "first": frames[0], "last": frames[-1],
+                        "classes": [], "dims": 2, "mtime": p.stat().st_mtime,
+                        "tracked": (_result_dir("tk2d", sid) / "result.json").exists()})
     out.sort(key=lambda s: -s["mtime"])
     return out
 
@@ -112,7 +149,7 @@ def _load_mask(kind: str, d: Path, name: str, cls: int) -> np.ndarray:
 
 
 def _spacing(kind: str, d: Path, name: str):
-    if kind in ("inf2d", "ds2d"):
+    if kind in ("inf2d", "ds2d", "tk2d"):
         return None
     return volumes.read_meta(d)["items"].get(name, {}).get("spacing", [1.0, 1.0, 1.0])
 
@@ -242,6 +279,81 @@ def link(points: list, method: str = "hungarian", max_dist: float = 30.0, max_ga
     return [tr["obs"] for tr in tracks]
 
 
+def link_unet(masks: list, disp: np.ndarray, min_size: int = 1, max_dist: float = 30.0):
+    """Linking with the displacements predicted by a U-Net tracking model.
+
+    masks[t]: (H, W) bool, where the objects are at t; disp: (T-1, 2, H, W),
+    the move (dx, dy) in px from t to t + 1 given on the pixels of each object.
+
+    The position of a track at t, plus the mean displacement of its pixels,
+    is where it should be at t + 1. The tracks whose predicted point falls in
+    an object of t + 1 go to it; the others go, by the Hungarian algorithm, to
+    a free object closer than max_dist, or end. When several tracks go to the
+    same object (two objects touching, crossing), it is shared: each pixel to
+    the nearest predicted point, and each track keeps its predicted position.
+    An object no track goes to starts a new one.
+
+    Returns (components, points, sizes, tracks) like detect() and link() for
+    each frame, the shared objects split in their parts."""
+    H, W = masks[0].shape
+    tracks, pred = [], {}  # pred: track -> predicted (x, y) at the current frame
+    comps_l, points, sizes = [], [], []
+    for t, mask in enumerate(masks):
+        lab, pos, sz = detect(mask, min_size)
+        n = len(pos)
+        owners = [[] for _ in range(n)]
+        left = []
+        for k, p in pred.items():
+            xi, yi = int(round(p[0])), int(round(p[1]))
+            c = int(lab[yi, xi]) if 0 <= xi < W and 0 <= yi < H else 0
+            (owners[c - 1].append(k) if c else left.append(k))
+        free = [i for i in range(n) if not owners[i]]
+        if left and free:
+            P, Q = np.array([pred[k] for k in left]), pos[free]
+            for a, b in _pairs_hungarian(((P[:, None] - Q[None]) ** 2).sum(-1), max_dist ** 2):
+                owners[free[b]].append(left[a])
+        out = np.zeros(lab.shape, np.uint16)
+        new_pos, new_sz, owner_of = [], [], []
+        for i, sl in enumerate(ndimage.find_objects(lab)):
+            if sl is None:
+                continue
+            sub = lab[sl] == i + 1
+            if len(owners[i]) <= 1:
+                out[sl][sub] = len(new_pos) + 1
+                new_pos.append(pos[i])
+                new_sz.append(int(sz[i]))
+                owner_of.append(owners[i][0] if owners[i] else None)
+                continue
+            yy, xx = np.nonzero(sub)
+            yy, xx = yy + sl[0].start, xx + sl[1].start
+            P = np.array([pred[k] for k in owners[i]])
+            near = np.argmin((xx[:, None] - P[None, :, 0]) ** 2 + (yy[:, None] - P[None, :, 1]) ** 2, axis=1)
+            for j, k in enumerate(owners[i]):
+                m = near == j
+                if not m.any():
+                    continue  # its point lies outside, nearer the others: the track ends
+                out[yy[m], xx[m]] = len(new_pos) + 1
+                new_pos.append(P[j].copy())
+                new_sz.append(int(m.sum()))
+                owner_of.append(k)
+        for j, k in enumerate(owner_of):
+            if k is None:
+                owner_of[j] = len(tracks)
+                tracks.append([])
+            tracks[owner_of[j]].append((t, j))
+        pos_t = np.array(new_pos, float).reshape(-1, 2)
+        comps_l.append(out)
+        points.append(pos_t)
+        sizes.append(np.array(new_sz, int))
+        pred = {}
+        if t < len(masks) - 1 and len(pos_t):
+            idx = np.arange(1, len(pos_t) + 1)
+            dx = np.asarray(ndimage.mean(disp[t, 0], out, idx))
+            dy = np.asarray(ndimage.mean(disp[t, 1], out, idx))
+            pred = {k: pos_t[j] + (dx[j], dy[j]) for j, k in enumerate(owner_of)}
+    return comps_l, points, sizes, tracks
+
+
 # ---------------- running on a source ----------------
 
 def color(track_id: int) -> tuple[int, int, int]:
@@ -257,10 +369,12 @@ def run(source: str, method: str = "hungarian", max_dist: float = 30.0, max_gap:
     kind, sid = _parse(source)
     if method not in METHODS:
         raise ValueError(f"Unknown method {method!r}")
+    if method == "unet" and kind != "tk2d":
+        raise ValueError("The U-Net method needs an image predicted by a U-Net tracking model")
     if max_dist <= 0:
         raise ValueError("The maximum distance must be positive")
     d = _source_dir(kind, sid)
-    frames = _frames(kind, d)
+    frames = _frames(kind, d, sid)
     if len(frames) < 2:
         raise ValueError("Tracking needs at least two frames with a mask")
     out = _result_dir(kind, sid)
@@ -268,17 +382,26 @@ def run(source: str, method: str = "hungarian", max_dist: float = 30.0, max_gap:
     (out / "comps").mkdir(parents=True)
     t0 = time.time()
     points, sizes, shapes = [], [], []
-    for t, name in enumerate(frames):
-        mask = _load_mask(kind, d, name, cls)
-        comps, pos, sz = detect(mask, min_size, _spacing(kind, d, name))
-        if comps.ndim == 3:  # what the overlay shows: the first component along Z
-            first = np.argmax(comps > 0, axis=0)
-            comps = np.take_along_axis(comps, first[None], 0)[0]
-        np.save(out / "comps" / f"{t}.npy", comps)
-        points.append(pos)
-        sizes.append(sz)
-        shapes.append(list(mask.shape))
-    obs = link(points, method, max_dist, max_gap, sigma_acc, sigma_meas)
+    if kind == "tk2d":
+        pred = _tk_pred(sid)
+        masks = list(pred["presence"] > pred["threshold"] * 255)
+    if method == "unet":
+        comps_l, points, sizes, obs = link_unet(masks, pred["disp"], min_size, max_dist)
+        for t, comps in enumerate(comps_l):
+            np.save(out / "comps" / f"{t}.npy", comps)
+            shapes.append(list(comps.shape))
+    else:
+        for t, name in enumerate(frames):
+            mask = masks[t] if kind == "tk2d" else _load_mask(kind, d, name, cls)
+            comps, pos, sz = detect(mask, min_size, _spacing(kind, d, name))
+            if comps.ndim == 3:  # what the overlay shows: the first component along Z
+                first = np.argmax(comps > 0, axis=0)
+                comps = np.take_along_axis(comps, first[None], 0)[0]
+            np.save(out / "comps" / f"{t}.npy", comps)
+            points.append(pos)
+            sizes.append(sz)
+            shapes.append(list(mask.shape))
+        obs = link(points, method, max_dist, max_gap, sigma_acc, sigma_meas)
 
     ids = [[0] * len(p) for p in points]  # track of each object, 0 = in a track too short
     tracks, dropped = [], 0
@@ -307,7 +430,7 @@ def run(source: str, method: str = "hungarian", max_dist: float = 30.0, max_gap:
                        "speed": float(steps.sum() / dur) if dur else 0.0,
                        "color": "#%02x%02x%02x" % color(tid), "points": pts})
     result = {
-        "source": source, "kind": kind, "name": sid, "frames": frames, "shapes": shapes,
+        "source": source, "kind": kind, "name": _tk_split(sid)[1] if kind == "tk2d" else sid, "frames": frames, "shapes": shapes,
         "dims": 3 if kind[-2:] == "3d" else 2,
         "params": {"method": method, "max_dist": max_dist, "max_gap": max_gap, "min_size": min_size,
                    "min_length": min_length, "class": cls, "sigma_acc": sigma_acc, "sigma_meas": sigma_meas},
@@ -342,13 +465,45 @@ def overlay(source: str, t: int) -> bytes:
     return buf.getvalue()
 
 
+def trace_image(source: str) -> Image.Image:
+    """RGBA picture of all the frames at once: each object the color of its
+    track (later frames over earlier ones), the tracks as lines."""
+    from PIL import ImageDraw
+    res = result(source)
+    kind, sid = _parse(source)
+    h, w = res["shapes"][0][-2:]
+    rgba = np.zeros((h, w, 4), np.uint8)
+    for t in range(len(res["frames"])):
+        comps = np.load(_result_dir(kind, sid) / "comps" / f"{t}.npy")
+        lut = np.zeros((len(res["ids"][t]) + 1, 4), np.uint8)
+        for i, tid in enumerate(res["ids"][t], 1):
+            lut[i] = (*color(tid), 255) if tid else (128, 128, 128, 200)
+        layer = lut[comps]
+        on = layer[..., 3] > 0
+        rgba[on] = layer[on]
+    img = Image.fromarray(rgba, "RGBA")
+    draw = ImageDraw.Draw(img)
+    for tr in res["tracks"]:
+        pts = [(p["x"] + 0.5, p["y"] + 0.5) for p in tr["points"]]
+        draw.line(pts, fill=(*color(tr["id"]), 255), width=max(2, w // 200), joint="curve")
+        x, y = pts[-1]
+        r = max(3, w // 120)
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=(*color(tr["id"]), 255))
+    return img
+
+
 def frame_image(source: str, t: int) -> bytes:
     """The image of frame t as PNG (3D: maximum intensity projection along Z)."""
     kind, sid = _parse(source)
     d = _source_dir(kind, sid)
-    frames = _frames(kind, d)
+    frames = _frames(kind, d, sid)
     if not 0 <= t < len(frames):
         raise FileNotFoundError(t)
+    if kind == "tk2d":  # the channel of date t, at the size of the prediction
+        chans = np.load(d / "imgs" / f"{_tk_split(sid)[1]}.npy", mmap_mode="r")
+        buf = io.BytesIO()
+        Image.fromarray(storage.resize_channels(np.asarray(chans[t:t + 1]))[0]).save(buf, "PNG")
+        return buf.getvalue()
     if kind in ("inf2d", "ds2d"):
         return (d / "imgs" / f"{frames[t]}.png").read_bytes()
     buf = io.BytesIO()

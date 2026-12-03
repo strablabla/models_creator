@@ -10,6 +10,7 @@ from typing import List
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
+import numpy as np
 from PIL import Image
 from pydantic import BaseModel, Field
 
@@ -272,6 +273,7 @@ class TrainConfig(BaseModel):
     augment: bool = True
     only_annotated: bool = True
     seed: int = 0
+    task: str = "segmentation"  # 2D: "segmentation" (a mask) or "tracking" (U-Net tracking)
     framework: str | None = None  # default: the one chosen in Settings; "nnunet" for a 3D dataset
     # nnU-Net only
     configuration: str = "3d_fullres"
@@ -283,6 +285,8 @@ class TrainConfig(BaseModel):
 
 @app.post("/api/train")
 def train(cfg: TrainConfig):
+    if cfg.task not in ("segmentation", "tracking"):
+        raise HTTPException(400, "task must be segmentation or tracking")
     try:
         trainer.start(cfg.model_dump())
     except RuntimeError as e:
@@ -429,7 +433,7 @@ async def predict(sid: str, model: str = Form(...), threshold: float = Form(0.5)
 
 @app.get("/api/inference/sessions/{sid}/{kind}/{item}")
 def session_file(sid: str, kind: str, item: str, size: int | None = None):
-    if kind not in ("imgs", "masks"):
+    if kind not in ("imgs", "masks", "tracks"):
         raise HTTPException(404)
     d = _guard(inference.session_dir, sid)
     _guard(storage.check_name, item)
@@ -448,13 +452,22 @@ def session_to_dataset(sid: str, dataset: str = Body(..., embed=True)):
     """Predicted masks become annotations to correct (same 512x512 format)."""
     d = _guard(inference.session_dir, sid)
     ds = _guard(storage.dataset_dir, dataset)
+    have, n_in = storage.channels_of(ds), storage.channels_of(d)
+    if have is not None and n_in is not None and have != n_in:
+        raise HTTPException(400, f"These images have {n_in} channel(s), those of {dataset!r} {have}")
     (ds / "imgs").mkdir(parents=True, exist_ok=True)
     (ds / "masks").mkdir(exist_ok=True)
     n = 0
     for p in (d / "imgs").glob("*.png"):
-        img = Image.open(p).convert("RGB").resize((storage.SIZE, storage.SIZE), Image.BILINEAR)
         mask = Image.open(d / "masks" / p.name).convert("L").resize((storage.SIZE, storage.SIZE), Image.NEAREST)
-        img.save(ds / "imgs" / p.name)
+        npy = p.with_suffix(".npy")
+        if npy.exists():  # N channels: the channels, and their picture
+            chans = storage.resize_channels(np.load(npy))
+            np.save(ds / "imgs" / npy.name, chans)
+            storage.composite(chans).save(ds / "imgs" / p.name)
+        else:
+            img = Image.open(p).convert("RGB").resize((storage.SIZE, storage.SIZE), Image.BILINEAR)
+            img.save(ds / "imgs" / p.name)
         mask.save(ds / "masks" / p.name)
         n += 1
     return {"added": n}

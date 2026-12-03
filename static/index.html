@@ -190,6 +190,12 @@
       <h2>New training</h2>
       <div class="small muted" id="tr-framework"></div>
       <label>Dataset <select name="dataset" id="tr-dataset"></select></label>
+      <label class="only-2d" title="U-Net tracking: for images of N dates with track labels (a TIFF mask of one page per date, each object with its number)">Model
+        <select name="task" id="tr-task">
+          <option value="segmentation">U-Net · one mask</option>
+          <option value="tracking">U-Net tracking · objects and their moves at each date</option>
+        </select></label>
+      <div class="note small hidden" id="tr-task-note"></div>
       <label>Model name <input name="model_name" id="tr-name" required></label>
       <div class="two">
         <label>Epochs <input type="number" name="epochs" id="tr-epochs" value="30" min="1"></label>
@@ -336,6 +342,7 @@
           <button type="button" data-m="nearest">Nearest</button>
           <button type="button" data-m="hungarian" class="active">Hungarian</button>
           <button type="button" data-m="kalman">Kalman</button>
+          <button type="button" data-m="unet" class="hidden" title="Only for the images predicted by a U-Net tracking model">U-Net</button>
         </div>
         <div class="note small" id="tk-method-help"></div>
         <div class="two">

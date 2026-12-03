@@ -26,12 +26,23 @@
     })), cur, 'No sequence: predict or annotate at least 2 images or volumes');
     sourceChanged(cur !== $('#tk-source').value || !st.res);
   }
+  // from Inference: the tracks of an image predicted by a U-Net tracking model
+  bus.on('tk-open', async id => {
+    await loadSources();
+    if (!st.sources.some(s => s.id === id)) return;
+    $('#tk-source').value = id;
+    sourceChanged();
+  });
 
   function sourceChanged(load = true) {
     const s = src();
     $('#tk-src-info').textContent = s ? `${s.frames} frames, in name order: ${s.first} → ${s.last}` +
       (s.dims === 3 ? '. 3D: objects in 3D, shown as a projection along Z.' : '') : '';
     $('#tk-class-row').classList.toggle('hidden', !(s && s.dims === 3 && s.classes.length > 1));
+    const tk = !!s && s.kind === 'tk2d';
+    $('#tk-method button[data-m=unet]').classList.toggle('hidden', !tk);
+    if (tk && !s.tracked) setMethod('unet');
+    if (!tk && st.method === 'unet') setMethod('hungarian');
     if (s && s.dims === 3) {
       fillSelect($('#tk-class'), [{ value: '0', label: 'all classes' },
         ...s.classes.map((c, i) => ({ value: String(i + 1), label: c.name }))], $('#tk-class').value);
@@ -49,12 +60,14 @@
     nearest: 'Each object goes to the nearest track, the closest pairs first. Simple and fast; identities may swap when objects come close.',
     hungarian: 'The links of a frame are chosen together: as many objects as possible, then the smallest sum of squared distances (Hungarian algorithm). Better with dense objects.',
     kalman: 'A Kalman filter (constant velocity) predicts where each track goes; predictions and objects are paired by the Hungarian algorithm. Keeps identities when objects cross; the gap may be longer.',
+    unet: 'The U-Net tracking model gave, on each object, its move to the next date: each track goes where its move points. Objects that touch or cross are shared between their tracks. Max distance: for a track whose point falls outside every object. No gap.',
   };
   function setMethod(m) {
     st.method = m;
     $$('#tk-method button').forEach(b => b.classList.toggle('active', b.dataset.m === m));
     $('#tk-method-help').textContent = HELP[m];
     $$('#tk-form .tk-kalman').forEach(e => e.classList.toggle('hidden', m !== 'kalman'));
+    $('#tk-gap').disabled = m === 'unet';
   }
   $$('#tk-method button').forEach(b => b.addEventListener('click', () => setMethod(b.dataset.m)));
   setMethod('hungarian');
@@ -116,7 +129,7 @@
     cv.classList.remove('hidden');
     const n = res.tracks.length, nObj = res.objects.reduce((a, b) => a + b, 0);
     const mean = f => n ? res.tracks.reduce((a, t) => a + f(t), 0) / n : null;
-    const names = { nearest: 'Nearest', hungarian: 'Hungarian', kalman: 'Kalman' };
+    const names = { nearest: 'Nearest', hungarian: 'Hungarian', kalman: 'Kalman', unet: 'U-Net' };
     const metric = (k, v) => `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`;
     $('#tk-metrics').innerHTML =
       metric('Method', `${names[p.method]} <small>${res.seconds} s</small>`) +

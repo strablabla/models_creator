@@ -70,10 +70,12 @@
       $('#tr-legend').innerHTML = '<span class="sw val"></span> validation (loss, pseudo Dice) <span class="sw train"></span> training loss, Dice moving average (EMA)' +
         classes.slice(0, nc).map(c => ` <span class="sw" style="background:${c.color}"></span> ${escapeHtml(c.name)}`).join('');
     } else {
+      const tk = s.config && s.config.task === 'tracking';
       $('#ch-accuracy-t').textContent = 'Accuracy';
-      $('#ch-recall-t').textContent = 'Recall';
+      $('#ch-recall-t').textContent = tk ? 'Displacement error (px)' : 'Recall';
       drawChart($('#ch-accuracy'), [{ values: pick('train', 'accuracy'), color: cTrain }, { values: pick('val', 'accuracy'), color: cVal }], { fixed01: true });
-      drawChart($('#ch-recall'), [{ values: pick('train', 'recall'), color: cTrain }, { values: pick('val', 'recall'), color: cVal }], { fixed01: true });
+      if (tk) drawChart($('#ch-recall'), [{ values: pick('train', 'disp_err'), color: cTrain }, { values: pick('val', 'disp_err'), color: cVal }]);
+      else drawChart($('#ch-recall'), [{ values: pick('train', 'recall'), color: cTrain }, { values: pick('val', 'recall'), color: cVal }], { fixed01: true });
       $('#tr-legend').innerHTML = '<span class="sw train"></span> training <span class="sw val"></span> validation';
     }
   }
@@ -137,6 +139,7 @@
         metric('Accuracy (val)', fmtPct(last.val.accuracy), `train ${fmtPct(last.train.accuracy)}`),
         metric('Recall (val)', fmtPct(last.val.recall), `train ${fmtPct(last.train.recall)}`),
         metric('IoU (val)', fmtPct(last.val.iou), `train ${fmtPct(last.train.iou)}`),
+        last.val.disp_err != null ? metric('Displacement error (val)', `${last.val.disp_err.toFixed(2)} px`, `train ${last.train.disp_err.toFixed(2)} px`) : '',
         b ? metric('Best epoch', b.epoch, `val loss ${fmtNum(b.val.loss, 3)}`) : '',
       ].join('') : '';
     }
@@ -178,8 +181,25 @@
     if (is3d && ep.dataset.mode !== '3d') { ep.dataset.v2d = ep.value; ep.value = ep.dataset.v3d || 100; }
     if (!is3d && ep.dataset.mode === '3d') { ep.dataset.v3d = ep.value; ep.value = ep.dataset.v2d || 30; }
     ep.dataset.mode = is3d ? '3d' : '2d';
+    renderTask();
     renderFramework();
   }
+
+  // U-Net tracking: only for a dataset with track labels
+  function renderTask() {
+    const { is3d, name } = selected();
+    const d = DATASETS.find(x => x.name === name);
+    const tk = !is3d && $('#tr-task').value === 'tracking';
+    const note = $('#tr-task-note');
+    note.classList.toggle('hidden', !tk);
+    if (tk) {
+      note.innerHTML = d && d.tracks
+        ? `${d.tracks} image(s) with track labels. The network learns, at each date, where the objects are and how far they move to the next date; ` +
+          'Inference links them into tracks (PyTorch only).'
+        : 'This dataset has no track labels: drop with the images a TIFF mask of one page per date, each object with its number (0 = background).';
+    }
+  }
+  $('#tr-task').addEventListener('change', renderTask);
 
   let SETTINGS = null, NNUNET = null;
   function renderFramework() {
@@ -214,6 +234,7 @@
       });
     } else {
       Object.assign(cfg, {
+        task: fd.get('task'),
         batch_size: +fd.get('batch_size'), lr: +fd.get('lr'),
         base: +fd.get('base'), depth: +fd.get('depth'), augment: fd.get('augment') === 'on',
       });
@@ -281,8 +302,8 @@
         ${b ? `<div class="small">epoch ${b.epoch} · EMA pseudo Dice ${fmtPct(b.val.ema_dice)}${m.validation && m.validation.dice != null ? ` · validation Dice ${fmtPct(m.validation.dice)}` : ''}</div>` : ''}`;
     }
     return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}" · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}${m.size_mb} MB
-          ${m.config ? `<br>${m.config.base} base filters, depth ${m.config.depth}` : ''}</div>
-        ${b ? `<div class="small">epoch ${b.epoch} · loss ${fmtNum(b.val.loss, 3)} · acc ${fmtPct(b.val.accuracy)} · recall ${fmtPct(b.val.recall)}</div>` : ''}`;
+          ${m.config ? `<br>${m.config.task === 'tracking' ? `<b>tracking</b>, ${m.config.frames} dates · ` : ''}${m.config.base} base filters, depth ${m.config.depth}${m.config.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} channels in` : ''}` : ''}</div>
+        ${b ? `<div class="small">epoch ${b.epoch} · loss ${fmtNum(b.val.loss, 3)} · acc ${fmtPct(b.val.accuracy)} · ${b.val.disp_err != null ? `move error ${b.val.disp_err.toFixed(2)} px` : `recall ${fmtPct(b.val.recall)}`}</div>` : ''}`;
   }
 
   async function refreshModels() {

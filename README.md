@@ -48,6 +48,34 @@ images is accepted too: each image gets a black mask. Images are resized to 512�
 every non-black pixel of a mask counts as object. `data_examples/` holds a folder of each
 kind to try it.
 
+*Images of N channels*: a TIFF of 2, 4, 9… channels (not RGB) keeps its channels, and the
+U-Net trained on it takes N channels in. Every axis besides Y and X counts as channels: the
+C axis, but also the pages of a multi-page TIFF (an ImageJ hyperstack `CYX`, a stack of
+dates…). Channels that are not 8-bit are brought to 0–255 together (0.5 and 99.5
+percentiles of all of them). They are stored as `imgs/<image>.npy` (N × 512 × 512);
+Annotation shows them in colors, channel 0 red to the last one violet, the brightest at each
+pixel. All the images of a dataset have the same number of channels: another number is
+refused. Gray images, RGB and RGBA are read as before (3 channels). 3D volumes (nnU-Net)
+still get one gray channel.
+
+`data_examples/traces_9ch/` is such a dataset: 60 images of 9 channels, each channel a date
+t = 0…8, with 2 to 5 disks moving in the plane from one date to the next, and blobs seen at
+one date only. The mask of an image is the track of each disk, the area it sweeps from t = 0
+to t = 8; the blobs are not in it, so the network has to look at all the channels.
+`data_examples/make_traces_9ch.py` builds it again (`uv run data_examples/make_traces_9ch.py`).
+`data_examples/traces_9ch_test/` holds 6 other images of the same kind, with their masks, to
+test a model in Inference: a U-Net trained on `traces_9ch` (PyTorch, 16 base filters, 40
+epochs, about 14 minutes on a CPU) found their tracks with a mean IoU of 0.95.
+
+*Track labels*, for the U-Net tracking (see Training): a mask given as a TIFF of one page
+per date, each object with its number (0 = background, 1, 2…, the same number at every
+date), is kept as `masks/<image>.npy` (dates × 512 × 512). The PNG mask beside it shows the
+objects of all the dates, unless a PNG mask of the same name is dropped too (both are
+kept: the PNG for a classic U-Net, the labels for the tracking one). Annotation edits the
+PNG only. The dataset card counts the images with track labels. `traces_9ch` and
+`traces_9ch_test` hold both: `masks/trace_01.png` (the tracks) and `masks/trace_01.tif`
+(the disks, numbered, at each date).
+
 *3D*: a volume is a multi-page TIFF file, or a folder of 2D slices (PNG, TIFF…, stacked in
 name order). Put the volumes in `imgs/` and their labels in `masks/` (same names, or
 `vol1_mask.tif`…), or drop volumes only: their labels start empty. A dropped folder that
@@ -111,6 +139,15 @@ validation. Precision is computed too and kept in the model file. The best model
 validation loss) is saved after each epoch that improves it, so stopping a training keeps
 the best model so far.
 
+*Model*: "U-Net · one mask" is the classic U-Net. "U-Net tracking" is for images whose
+channels are dates, with track labels (see Data): the network looks at a window of three
+dates (t − 1, t, t + 1) and gives where the objects are at t and, on their pixels, how far
+they move (dx, dy) to t + 1. The same network runs on every date, so each image of 9 dates
+gives 9 examples, and a model works on any number of dates. The curves show the error of
+the displacements (pixels) instead of the recall. PyTorch only. On `traces_9ch`, 8 epochs
+(16 base filters, about 26 minutes on a CPU) reach a presence IoU of 0.91 and a
+displacement error of 3.2 pixels (the disks move 10 to 26 pixels per date).
+
 With a 3D dataset the training is nnU-Net's: it plans the network, the patch size, the
 spacing and the augmentation from the volumes, then trains its standard `nnUNetTrainer`.
 Configuration: `3d_fullres` (default), `2d` (slice by slice, faster) or `3d_lowres` (planned
@@ -129,7 +166,14 @@ nnU-Net model, then drop images.
 They can be of any size: the prediction is made at 512×512, then brought back to the image's
 size. Results show as a mosaic, or stacked with a before/after slider. Image size (slider or
 Ctrl + wheel), opacity, color and threshold can be adjusted. Results can be downloaded as a
-zip, or copied into a dataset to be corrected in Annotation.
+zip, or copied into a dataset to be corrected in Annotation. A model of N channels takes
+images of N channels (TIFF, as in Data); an image with another number of channels is
+refused, with both numbers in the message.
+
+With a U-Net tracking model, each image (a TIFF of several dates) gives its tracks: the
+objects of every date in the color of their track, with the path of their centroids. The
+number of tracks is under the image; "open" shows them in Processing › Tracking, date by
+date, with their table and CSV.
 
 With an nnU-Net model the tab takes volumes (TIFF files or folders of slices). They are
 predicted one after the other at their own size and shown slice by slice in a viewer like
@@ -155,6 +199,13 @@ left out; each is placed at its centroid. Three ways of linking them:
   be; predictions and objects are then paired by the Hungarian algorithm. Objects that cross
   keep their identity. "Acceleration σ" is how much the velocity may change from one frame
   to the next, "Measurement σ" the error of the centroids (pixels).
+- *U-Net*: for an image predicted by a U-Net tracking model (source "U-Net tracking", one
+  frame per date). The network gave on each object its move to the next date: each track
+  goes where its move points, to the object found there. Objects that touch or cross form
+  one blob for a moment; the tracks that point into it share it (each pixel to the nearest
+  predicted point), so they keep their identity. "Max distance" is for a track whose point
+  falls outside every object; no gap. The three other methods can be run on the same
+  predicted objects, to compare.
 
 An object farther than "Max distance" from a track (its last position, or the Kalman
 prediction) is not linked to it. A track may miss up to "Max gap" frames (an object not
@@ -173,6 +224,11 @@ masks, small cells wandering, three pairs of fast ones that cross, one that leav
 field, one that enters, and one missing from a mask for a frame. With the default
 parameters, Nearest and Hungarian give the same tracks there (the objects are sparse), and
 turn back where the cells of a pair cross, swapping them; Kalman follows them through.
+
+On 40 new images like `traces_9ch` (139 disks), the U-Net tracking model above follows 134
+disks through their 9 dates in one track (96 %), Kalman 125 (90 %) and Hungarian 111 (80 %)
+on the same predicted objects. With the true displacements, the U-Net method gets 213 of
+the 222 disks of `traces_9ch`, Kalman 192 and Hungarian 168.
 
 **Info**: the framework in use and the other one, their versions and builds (CPU or CUDA),
 the compute device and, when no GPU is used, why. For each GPU (through `nvidia-smi`): name,
