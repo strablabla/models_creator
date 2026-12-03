@@ -18,9 +18,13 @@ import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-HOST, PORT = "127.0.0.1", 8765
-URL = f"http://{HOST}:{PORT}/"
+# The server listens on every interface, so that Settings > Network can open it
+# to other computers without a restart; while that setting is "local" (the
+# default), app/netaccess.py refuses every request not coming from this computer.
+HOST, PORT = "0.0.0.0", 8765
+URL = f"http://127.0.0.1:{PORT}/"
 SERVER = ["-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(PORT)]
+os.environ["MODELS_CREATOR_BIND"] = HOST  # inherited by the server: app/netaccess.py
 
 
 def answers():

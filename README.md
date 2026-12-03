@@ -242,6 +242,17 @@ setting; the device (auto or CPU only) and the number of CPU threads. Settings a
 `data/settings.json`. TensorFlow reads the device and threads only when it is first loaded:
 after changing them, restart the application.
 
+**Network access** (Settings > Network): *This computer only* (the default) or *Open to the
+network*. The change takes effect at once, with no restart: the server always listens on
+every interface (`launch.py` binds `0.0.0.0`), and `app/netaccess.py` answers 403 to every
+request from another computer while the setting is *local*. When open, the panel shows the
+addresses to use from another computer (`http://<name or IP>:8765/`). There is no password:
+anyone who reaches the application can change or delete the data, so open it only on a
+trusted network. The access can only be changed from the computer the application runs on.
+A firewall may block port 8765 (on Windows, the first launch may ask whether Python can use
+the network: allow it for private networks to use the open mode). A server started another
+way (`uvicorn --host 127.0.0.1`) cannot be opened: the panel says so.
+
 ## Where the models are
 
 In `data/models/`, named after the model name given in Training (by default
@@ -279,6 +290,7 @@ app/tracking.py    Processing > Tracking: objects of the masks, linking, results
 app/nnunet_backend.py  nnU-Net: training (dataset, worker process), models, 3D prediction
 app/nnunet_worker.py   the nnU-Net training process (plan, preprocess, train, export)
 app/settings.py    settings (data/settings.json)
+app/netaccess.py   network access: this computer only, or open
 app/sysinfo.py     what the Info tab shows
 static/            the interface (HTML, CSS, JavaScript; no dependency but Three.js)
 static/vendor/three/   Three.js 0.170.0 and its OrbitControls (MIT), for the 3D view

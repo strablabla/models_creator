@@ -1,4 +1,5 @@
-// Settings tab: theme, framework for new trainings, device and CPU threads.
+// Settings tab: theme, framework for new trainings, device, CPU threads and
+// network access (this computer only, or other computers too).
 // Settings live on the server (data/settings.json); the theme is also kept in
 // localStorage so the page opens in the right colors without a flash.
 let SETTINGS = null;
@@ -50,8 +51,39 @@ let SETTINGS = null;
     }
   }
 
+  let network = null; // /api/network: addresses, and whether this page may change the access
+  function renderNetwork() {
+    seg('set-network', SETTINGS.network);
+    const local = !network || network.client_is_local;
+    $$('#set-network button').forEach(b => b.disabled = !local);
+    const parts = [];
+    if (!local)
+      parts.push('<div class="note">This page is opened from another computer: the access can only be ' +
+                 'changed on the computer the application runs on.</div>');
+    if (SETTINGS.network === 'open') {
+      parts.push('<div class="note warn">Anyone on the network can open the application, with no password: ' +
+                 'see, change and delete the data and models, start trainings and quit the application. ' +
+                 'Open it only on a network you trust.</div>');
+      if (network && !network.listens_on_all)
+        parts.push('<div class="note warn">This server was started listening on this computer only: other ' +
+                   'computers cannot reach it yet. Quit, then start the application again from its icon.</div>');
+      else if (network)
+        parts.push('<div class="muted small">From another computer, open: ' +
+                   network.urls.map(u => `<code>${u}</code>`).join(' or ') +
+                   '<br>A firewall on this computer may block the port: allow it for the local network.</div>');
+    } else {
+      parts.push('<div class="muted small">Other computers get “access refused”.</div>');
+    }
+    $('#set-network-info').innerHTML = parts.join('');
+  }
+
+  async function loadNetwork() {
+    try { network = await api('/api/network'); renderNetwork(); } catch (e) { toast(e.message, true); }
+  }
+
   function render() {
     if (!SETTINGS) return;
+    renderNetwork();
     seg('set-theme', SETTINGS.theme);
     seg('set-device', SETTINGS.device);
     if (document.activeElement !== $('#set-threads')) $('#set-threads').value = SETTINGS.threads;
@@ -60,6 +92,13 @@ let SETTINGS = null;
 
   $$('#set-theme button').forEach(b => b.addEventListener('click', () => { applyTheme(b.dataset.v); save({ theme: b.dataset.v }); }));
   $$('#set-device button').forEach(b => b.addEventListener('click', () => save({ device: b.dataset.v })));
+  $$('#set-network button').forEach(b => b.addEventListener('click', async () => {
+    if (b.dataset.v === SETTINGS.network) return;
+    if (b.dataset.v === 'open' && !confirm('Open the application to the other computers of the network?\n\n' +
+        'There is no password: anyone who reaches it can change or delete the data.')) return;
+    await save({ network: b.dataset.v });
+    loadNetwork();
+  }));
   $('#set-threads').addEventListener('change', e => {
     const n = Math.max(0, Math.min(256, Math.round(+e.target.value || 0)));
     save({ threads: n });
@@ -80,7 +119,7 @@ let SETTINGS = null;
     'TensorFlow reads the device and thread settings when it is first loaded: after changing them, ' +
     'restart the application for TensorFlow to follow. PyTorch follows them at once.';
 
-  bus.on('tab', t => { if (t === 'settings') { render(); loadFrameworks(); } });
+  bus.on('tab', t => { if (t === 'settings') { render(); loadFrameworks(); loadNetwork(); } });
   bus.on('settings', s => { if (frameworks) renderFrameworks(); });
 
   api('/api/settings').then(s => {
