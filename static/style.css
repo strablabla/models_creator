@@ -275,6 +275,11 @@ a { color: var(--accent); }
 .tk-bar { border-radius: 8px; flex-wrap: wrap; }
 .tk-bar #tk-t { flex: 1; min-width: 120px; width: auto; }
 .tk-bar label { display: flex; gap: 5px; align-items: center; }
+.tk-edit { border-radius: 8px; flex-wrap: wrap; }
+.tk-edit label { display: flex; gap: 5px; align-items: center; }
+.tk-edit-ops { display: flex; gap: 6px; flex-wrap: wrap; }
+.tk-edit-ops button { padding: 3px 8px; font-size: 12px; }
+#tk-picks b { color: var(--text); }
 .tk-tracks-head h3 { margin: 0; }
 .tk-table-wrap { max-height: 260px; overflow: auto; }
 .tk-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }

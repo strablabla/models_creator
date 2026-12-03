@@ -206,6 +206,12 @@ left out; each is placed at its centroid. Three ways of linking them:
   predicted point), so they keep their identity. "Max distance" is for a track whose point
   falls outside every object; no gap. The three other methods can be run on the same
   predicted objects, to compare.
+- *Labels*: the track labels of a dataset image as they are, to check or correct them.
+
+A dataset of images of N channels gives one more kind of source, "Dataset · dates as
+channels": each image, one date per channel. The objects of date t are the pixels of
+channel t above its Otsu threshold (inside the mask of the image when one is drawn in
+Annotation, e.g. the objects of all the dates).
 
 An object farther than "Max distance" from a track (its last position, or the Kalman
 prediction) is not linked to it. A track may miss up to "Max gap" frames (an object not
@@ -218,6 +224,28 @@ per frame) and the mean size of its object. Download (CSV) saves every point (tr
 x, y, size, and the Kalman estimate). With 3D volumes the objects and distances are in 3D (z
 in X pixels, from the spacing), and the view is a projection along Z. The last result of
 each sequence is kept, in `data/processing/tracking/`.
+
+**Correcting the tracks, to make track labels** (2D). This is how track labels are made for
+new data, without drawing them:
+
+1. Track an image of a dataset ("Dataset · dates as channels") or one predicted by a U-Net
+   tracking model, with Hungarian, Kalman or U-Net.
+2. Tick *Correct* under the view. A click then picks an object (A), a second click another
+   one (B), at the same date or another (← →).
+3. Correct with the buttons or their keys. Ctrl+Z undoes, Esc clears the picks.
+   - *Swap from here* (S): A and B, of the same date, exchange their tracks from this date
+     on. This is the fix for two objects that crossed and were swapped.
+   - *Join* (J): the track of B goes into the track of A, for a track cut in two. An object
+     in no track (gray) joins the other's track.
+   - *Cut before A* (C): A and what follows become a new track.
+   - *Untrack A* (U): A leaves its track, for noise.
+   - *Delete track* (Delete): the whole track of A is removed.
+4. Press *Save as track labels*. A dataset image gets them as its labels. A predicted
+   image is added, with its channels, to the dataset you name (existing or new), then
+   gets them. Saving again overwrites the same item.
+
+The objects in no track are left out of the labels. The dataset is then ready for a U-Net
+tracking model. With the *Labels* method, the saved labels can be opened again and checked.
 
 `data_examples/suivi_2d/` is a sequence to try it, to drop in Data: 30 frames with their
 masks, small cells wandering, three pairs of fast ones that cross, one that leaves the
