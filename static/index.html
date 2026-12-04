@@ -343,6 +343,7 @@
           <button type="button" data-m="hungarian" class="active">Hungarian</button>
           <button type="button" data-m="kalman">Kalman</button>
           <button type="button" data-m="unet" class="hidden" title="Only for the images predicted by a U-Net tracking model">U-Net</button>
+          <button type="button" data-m="labels" class="hidden" title="The track labels of this image, as they are: to check or correct them">Labels</button>
         </div>
         <div class="note small" id="tk-method-help"></div>
         <div class="two">
@@ -381,6 +382,21 @@
           <label class="small">Opacity <input type="range" id="tk-opacity" min="0" max="100" value="45"></label>
           <label class="small"><input type="checkbox" id="tk-ids" checked> IDs</label>
           <label class="small hidden" id="tk-kf-row" title="Draw the trails with the positions estimated by the Kalman filter instead of the measured centroids"><input type="checkbox" id="tk-kf"> Kalman estimate</label>
+        </div>
+        <div id="tk-edit" class="statusbar tk-edit hidden">
+          <label class="small" title="Clicks on the view pick objects (A, then B) instead of selecting tracks"><input type="checkbox" id="tk-editmode"> Correct</label>
+          <span id="tk-picks" class="small muted"></span>
+          <span class="tk-edit-ops">
+            <button data-op="swap" title="A and B, at the same date: their tracks exchange their objects from this date on (two objects that crossed) (S)">Swap from here</button>
+            <button data-op="join" title="A and B in one track: the track of B goes into the track of A; an object in no track joins the other one's track (J)">Join</button>
+            <button data-op="cut" title="The track of A ends before A; A and what follows become a new track (C)">Cut before A</button>
+            <button data-op="untrack" title="A goes out of its track (noise, a wrong object) (U)">Untrack A</button>
+            <button data-op="delete" title="The whole track of A is removed (Delete)">Delete track</button>
+            <button id="tk-undo" title="Undo the last correction (Ctrl+Z)">Undo</button>
+          </span>
+          <span class="spacer"></span>
+          <span id="tk-saved" class="small muted"></span>
+          <button id="tk-save-labels" class="primary" title="The tracks become the track labels of the image, in its dataset, to train a U-Net tracking model">Save as track labels</button>
         </div>
         <div class="row tk-tracks-head"><h3>Tracks</h3><span id="tk-sel" class="small muted"></span><span class="spacer"></span>
           <button id="tk-csv" title="Download every point of every track">Download (CSV)</button></div>

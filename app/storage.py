@@ -12,7 +12,7 @@ per date) where each object has its number (0 = background, 1, 2...: the same
 number at every date) is stored as masks/<item>.npy, (T, 512, 512) uint16,
 beside the PNG mask (the objects of all the dates, unless a PNG mask of the
 same name was given too, e.g. their whole tracks). Annotation edits the PNG
-only.
+only; track labels are made in Processing › Tracking (tracking.save_labels).
 """
 import io
 import re

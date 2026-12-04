@@ -596,6 +596,38 @@ def tracking_overlay(t: int, source: str):
     return Response(_guard(tracking.overlay, source, t), media_type="image/png", headers=NO_CACHE)
 
 
+class TrackEdit(BaseModel):
+    source: str
+    op: str
+    t: int = 0
+    i: int = 0
+    t2: int = 0
+    i2: int = 0
+
+
+@app.get("/api/tracking/pick")
+def tracking_pick(source: str, t: int, x: float, y: float):
+    return _guard(tracking.pick, source, t, x, y)
+
+
+@app.post("/api/tracking/edit")
+def tracking_edit(e: TrackEdit):
+    return _guard(tracking.edit, e.source, e.op, e.t, e.i, e.t2, e.i2)
+
+
+@app.post("/api/tracking/undo")
+def tracking_undo(source: str = Body(..., embed=True)):
+    return _guard(tracking.undo, source)
+
+
+@app.post("/api/tracking/save_labels")
+def tracking_save_labels(source: str = Body(..., embed=True), dataset: str | None = Body(None, embed=True)):
+    """The corrected tracks become the track labels of a dataset image."""
+    if dataset and _guard(volumes.dataset_dir, dataset).exists():
+        raise HTTPException(409, f"{dataset!r} is a 3D dataset")
+    return _guard(tracking.save_labels, source, dataset)
+
+
 @app.get("/api/tracking/csv")
 def tracking_csv(source: str):
     data = _guard(tracking.to_csv, source)

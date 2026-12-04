@@ -14,16 +14,26 @@ three methods:
   algorithm;
 - unet: for the output of a U-Net tracking model (an image of T dates): the
   network gives, on the pixels of each object at t, its displacement to t + 1;
-  each track goes where its displacement points (see link_unet).
+  each track goes where its displacement points (see link_unet);
+- labels: the track labels of a dataset image, as they are (to check or
+  correct them).
 
 Distances are in pixels (Z in X pixels, from the spacing). A track may miss up
 to max_gap frames; an object linked to no track starts a new one.
 
-Sources are inference sessions (2D and 3D), datasets (their masks), and the
-images predicted by a U-Net tracking model (kind tk2d, one frame per date). The
-result of a source is kept in data/processing/tracking/<kind>_<id>/:
-result.json, and for each frame the components (uint16, projected along Z in
-3D) that the overlay colors by track.
+Sources are inference sessions (2D and 3D), datasets (their masks), the
+images predicted by a U-Net tracking model (kind tk2d, one frame per date), and
+the images of N channels of a dataset, one date per channel (kind ch2d: the
+objects of date t are the pixels of channel t above its Otsu threshold, inside
+the PNG mask when it is not empty; or the track labels). The result of a source
+is kept in data/processing/tracking/<kind>_<id>/: result.json, and for each
+frame the components (uint16, projected along Z in 3D) that the overlay colors
+by track.
+
+Correction (2D): the tracks of a result can be corrected by hand (edit: swap two
+tracks from a date on, join, cut, untrack an object, delete a track; undo),
+then saved as track labels in a dataset (save_labels), to train a U-Net tracking
+model. ids[t][i], the track of each object, is what the edits change.
 """
 import colorsys
 import csv
@@ -49,14 +59,16 @@ KINDS = {
     "ds2d": "Dataset 2D",
     "ds3d": "Dataset 3D",
     "tk2d": "U-Net tracking",
+    "ch2d": "Dataset · dates as channels",
 }
-METHODS = ("nearest", "hungarian", "kalman", "unet")
+METHODS = ("nearest", "hungarian", "kalman", "unet", "labels")
+HISTORY = 50  # undo steps kept
 
 
 # ---------------- sources ----------------
 
 def _tk_split(sid: str) -> tuple[str, str]:
-    """tk2d ids are <session>~<image>."""
+    """tk2d ids are <session>~<image>, ch2d ids <dataset>~<image>."""
     sess, _, item = sid.partition("~")
     return sess, storage.check_name(item)
 
@@ -73,7 +85,29 @@ def _tk_pred(sid: str) -> dict:
         return {"presence": z["presence"], "disp": z["disp"].astype(np.float32), "threshold": float(z["threshold"])}
 
 
+def _ch_masks(d: Path, item: str) -> list:
+    """The objects of each date of a dataset image of N channels: the pixels
+    of the channel above its Otsu threshold, inside the PNG mask if it is not
+    empty (the objects of all the dates, drawn in Annotation)."""
+    from skimage.filters import threshold_otsu
+    chans = np.load(d / "imgs" / f"{item}.npy")
+    png = d / "masks" / f"{item}.png"
+    roi = np.asarray(Image.open(png).convert("L")) > 127 if png.exists() else None
+    if roi is not None and (not roi.any() or roi.shape != chans.shape[1:]):
+        roi = None
+    out = []
+    for c in chans:
+        m = c > threshold_otsu(c) if c.max() > c.min() else np.zeros(c.shape, bool)
+        out.append(m & roi if roi is not None else m)
+    return out
+
+
 def _source_dir(kind: str, sid: str) -> Path:
+    if kind == "ch2d":
+        d = storage.dataset_dir(_tk_split(sid)[0])
+        if not (d / "imgs" / f"{_tk_split(sid)[1]}.npy").exists():
+            raise FileNotFoundError(sid)
+        return d
     if kind == "tk2d":
         from .inference import session_dir
         return session_dir(_tk_split(sid)[0])
@@ -93,6 +127,8 @@ def _frames(kind: str, d: Path, sid: str = "") -> list[str]:
     if kind == "tk2d":
         with np.load(d / "tracks" / f"{_tk_split(sid)[1]}.npz") as z:
             return [f"t={t}" for t in range(z["presence"].shape[0])]
+    if kind == "ch2d":
+        return [f"t={t}" for t in range(np.load(d / "imgs" / f"{_tk_split(sid)[1]}.npy", mmap_mode="r").shape[0])]
     if kind in ("inf2d", "ds2d"):
         return [p.stem for p in sorted((d / "imgs").glob("*.png"), key=lambda p: storage.natural_key(p.stem))
                 if (d / "masks" / p.name).exists()]
@@ -126,6 +162,18 @@ def list_sources() -> list[dict]:
                         "session": d.name, "frames": len(frames), "first": frames[0], "last": frames[-1],
                         "classes": [], "dims": 2, "mtime": p.stat().st_mtime,
                         "tracked": (_result_dir("tk2d", sid) / "result.json").exists()})
+    for d in storage.DATASETS.iterdir():  # images of N channels, one date per channel
+        if not d.is_dir() or (storage.channels_of(d) or 3) < 2:
+            continue
+        for p in sorted((d / "imgs").glob("*.npy"), key=lambda p: storage.natural_key(p.stem)):
+            sid = f"{d.name}~{p.stem}"
+            n = int(np.load(p, mmap_mode="r").shape[0])
+            lab = storage.labels_path(d, p.stem)
+            out.append({"id": f"ch2d:{sid}", "kind": "ch2d", "kind_name": KINDS["ch2d"], "name": f"{d.name} › {p.stem}",
+                        "dataset": d.name, "item": p.stem, "frames": n, "first": "t=0", "last": f"t={n - 1}",
+                        "classes": [], "dims": 2, "labels": lab.exists(),
+                        "mtime": max(p.stat().st_mtime, lab.stat().st_mtime if lab.exists() else 0),
+                        "tracked": (_result_dir("ch2d", sid) / "result.json").exists()})
     out.sort(key=lambda s: -s["mtime"])
     return out
 
@@ -149,7 +197,7 @@ def _load_mask(kind: str, d: Path, name: str, cls: int) -> np.ndarray:
 
 
 def _spacing(kind: str, d: Path, name: str):
-    if kind in ("inf2d", "ds2d", "tk2d"):
+    if kind in ("inf2d", "ds2d", "tk2d", "ch2d"):
         return None
     return volumes.read_meta(d)["items"].get(name, {}).get("spacing", [1.0, 1.0, 1.0])
 
@@ -354,7 +402,42 @@ def link_unet(masks: list, disp: np.ndarray, min_size: int = 1, max_dist: float 
     return comps_l, points, sizes, tracks
 
 
+def from_labels(lab: np.ndarray):
+    """Track labels (T, H, W), one number per object, as (components, points,
+    sizes, tracks) like link_unet: each number is an object at each date it is
+    on, and a track. A track entry is (t, index, None, number)."""
+    comps_l, points, sizes, by_id = [], [], [], {}
+    for t, f in enumerate(lab):
+        vals = np.unique(f)
+        vals = vals[vals > 0]
+        lut = np.zeros(int(f.max()) + 1, np.uint16)
+        lut[vals] = np.arange(1, len(vals) + 1)
+        comps = lut[f]
+        comps_l.append(comps)
+        if len(vals):
+            com = np.array(ndimage.center_of_mass(np.ones(f.shape), comps, np.arange(1, len(vals) + 1)), float)
+            points.append(com.reshape(-1, 2)[:, ::-1].copy())
+            sizes.append(np.bincount(comps.ravel(), minlength=len(vals) + 1)[1:])
+        else:
+            points.append(np.zeros((0, 2)))
+            sizes.append(np.zeros(0, int))
+        for i, v in enumerate(vals):
+            by_id.setdefault(int(v), []).append((t, i, None, int(v)))
+    return comps_l, points, sizes, [by_id[k] for k in sorted(by_id)]
+
+
 # ---------------- running on a source ----------------
+
+def _track(tid: int, pts: list) -> dict:
+    """A track and its measures from its points (in order of date)."""
+    xyz = np.array([[p["x"], p["y"], p.get("z", 0.0)] for p in pts])
+    steps = np.linalg.norm(np.diff(xyz, axis=0), axis=1)
+    dur = pts[-1]["t"] - pts[0]["t"]
+    return {"id": tid, "start": pts[0]["t"], "end": pts[-1]["t"], "n": len(pts),
+            "path": float(steps.sum()), "net": float(np.linalg.norm(xyz[-1] - xyz[0])),
+            "speed": float(steps.sum() / dur) if dur else 0.0,
+            "color": "#%02x%02x%02x" % color(tid), "points": pts}
+
 
 def color(track_id: int) -> tuple[int, int, int]:
     """Same color as trackColor() in processing.js: hsl(id * 137.5°, 75%, 55%)."""
@@ -371,6 +454,8 @@ def run(source: str, method: str = "hungarian", max_dist: float = 30.0, max_gap:
         raise ValueError(f"Unknown method {method!r}")
     if method == "unet" and kind != "tk2d":
         raise ValueError("The U-Net method needs an image predicted by a U-Net tracking model")
+    if method == "labels" and kind != "ch2d":
+        raise ValueError("The labels method is for the images of a dataset that have track labels")
     if max_dist <= 0:
         raise ValueError("The maximum distance must be positive")
     d = _source_dir(kind, sid)
@@ -378,6 +463,9 @@ def run(source: str, method: str = "hungarian", max_dist: float = 30.0, max_gap:
     if len(frames) < 2:
         raise ValueError("Tracking needs at least two frames with a mask")
     out = _result_dir(kind, sid)
+    saved_to = None  # where corrected tracks were saved: saving again goes there
+    if (out / "result.json").exists():
+        saved_to = json.loads((out / "result.json").read_text(encoding="utf-8")).get("saved_to")
     shutil.rmtree(out, ignore_errors=True)
     (out / "comps").mkdir(parents=True)
     t0 = time.time()
@@ -385,14 +473,24 @@ def run(source: str, method: str = "hungarian", max_dist: float = 30.0, max_gap:
     if kind == "tk2d":
         pred = _tk_pred(sid)
         masks = list(pred["presence"] > pred["threshold"] * 255)
-    if method == "unet":
+    if kind == "ch2d" and method != "labels":
+        masks = _ch_masks(d, _tk_split(sid)[1])
+    if method == "labels":
+        lp = storage.labels_path(d, _tk_split(sid)[1])
+        if not lp.exists():
+            raise ValueError("This image has no track labels")
+        comps_l, points, sizes, obs = from_labels(np.load(lp))
+        for t, comps in enumerate(comps_l):
+            np.save(out / "comps" / f"{t}.npy", comps)
+            shapes.append(list(comps.shape))
+    elif method == "unet":
         comps_l, points, sizes, obs = link_unet(masks, pred["disp"], min_size, max_dist)
         for t, comps in enumerate(comps_l):
             np.save(out / "comps" / f"{t}.npy", comps)
             shapes.append(list(comps.shape))
     else:
         for t, name in enumerate(frames):
-            mask = masks[t] if kind == "tk2d" else _load_mask(kind, d, name, cls)
+            mask = masks[t] if kind in ("tk2d", "ch2d") else _load_mask(kind, d, name, cls)
             comps, pos, sz = detect(mask, min_size, _spacing(kind, d, name))
             if comps.ndim == 3:  # what the overlay shows: the first component along Z
                 first = np.argmax(comps > 0, axis=0)
@@ -406,29 +504,23 @@ def run(source: str, method: str = "hungarian", max_dist: float = 30.0, max_gap:
     ids = [[0] * len(p) for p in points]  # track of each object, 0 = in a track too short
     tracks, dropped = [], 0
     for o in obs:
-        if len(o) < max(1, min_length):
+        if len(o) < max(1, min_length) and method != "labels":
             dropped += 1
             continue
-        tid = len(tracks) + 1
+        tid = o[0][3] if method == "labels" else len(tracks) + 1
         pts = []
         for e in o:
             t, i = e[0], e[1]
             ids[t][i] = tid
-            p = {"t": t, "x": float(points[t][i][0]), "y": float(points[t][i][1]), "size": int(sizes[t][i])}
+            p = {"t": t, "i": i, "x": float(points[t][i][0]), "y": float(points[t][i][1]), "size": int(sizes[t][i])}
             if points[t].shape[1] == 3:
                 p["z"] = float(points[t][i][2])
-            if len(e) > 2:
+            if len(e) > 2 and method == "kalman":
                 p["fx"], p["fy"] = float(e[2][0]), float(e[2][1])
                 if len(e[2]) == 3:
                     p["fz"] = float(e[2][2])
             pts.append(p)
-        xyz = np.array([[p["x"], p["y"], p.get("z", 0.0)] for p in pts])
-        steps = np.linalg.norm(np.diff(xyz, axis=0), axis=1)
-        dur = pts[-1]["t"] - pts[0]["t"]
-        tracks.append({"id": tid, "start": pts[0]["t"], "end": pts[-1]["t"], "n": len(pts),
-                       "path": float(steps.sum()), "net": float(np.linalg.norm(xyz[-1] - xyz[0])),
-                       "speed": float(steps.sum() / dur) if dur else 0.0,
-                       "color": "#%02x%02x%02x" % color(tid), "points": pts})
+        tracks.append(_track(tid, pts))
     result = {
         "source": source, "kind": kind, "name": _tk_split(sid)[1] if kind == "tk2d" else sid, "frames": frames, "shapes": shapes,
         "dims": 3 if kind[-2:] == "3d" else 2,
@@ -436,7 +528,11 @@ def run(source: str, method: str = "hungarian", max_dist: float = 30.0, max_gap:
                    "min_length": min_length, "class": cls, "sigma_acc": sigma_acc, "sigma_meas": sigma_meas},
         "objects": [len(p) for p in points], "ids": ids, "tracks": tracks, "dropped": dropped,
         "seconds": round(time.time() - t0, 2), "date": time.strftime("%Y-%m-%d %H:%M"),
+        "edits": 0, "saved_to": saved_to,
     }
+    if result["dims"] == 2:  # every object, in a track or not: what the corrections need
+        result["pos"] = [np.round(np.asarray(q, float).reshape(-1, 2), 2).tolist() for q in points]
+        result["sizes"] = [[int(v) for v in z] for z in sizes]
     (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
     return result
 
@@ -504,6 +600,11 @@ def frame_image(source: str, t: int) -> bytes:
         buf = io.BytesIO()
         Image.fromarray(storage.resize_channels(np.asarray(chans[t:t + 1]))[0]).save(buf, "PNG")
         return buf.getvalue()
+    if kind == "ch2d":  # the channel of date t
+        chans = np.load(d / "imgs" / f"{_tk_split(sid)[1]}.npy", mmap_mode="r")
+        buf = io.BytesIO()
+        Image.fromarray(np.asarray(chans[t])).save(buf, "PNG")
+        return buf.getvalue()
     if kind in ("inf2d", "ds2d"):
         return (d / "imgs" / f"{frames[t]}.png").read_bytes()
     buf = io.BytesIO()
@@ -514,7 +615,7 @@ def frame_image(source: str, t: int) -> bytes:
 def to_csv(source: str) -> bytes:
     res = result(source)
     three = res["dims"] == 3
-    kalman = res["params"]["method"] == "kalman"
+    kalman = res["params"]["method"] == "kalman" and not res.get("edits")
     head = ["track", "frame", "name", "x", "y"] + (["z"] if three else []) + ["size"]
     if kalman:
         head += ["kalman_x", "kalman_y"] + (["kalman_z"] if three else [])
@@ -531,3 +632,204 @@ def to_csv(source: str) -> bytes:
                 row += [round(p["fx"], 2), round(p["fy"], 2)] + ([round(p["fz"], 2)] if three else [])
             w.writerow(row)
     return buf.getvalue().encode("utf-8")
+
+
+# ---------------- correction ----------------
+
+def _objects(res: dict, kind: str, sid: str):
+    """Positions and sizes of every object of every frame (results made
+    before these were kept: from the components)."""
+    if "pos" not in res:
+        res["pos"], res["sizes"] = [], []
+        for t in range(len(res["frames"])):
+            comps = np.load(_result_dir(kind, sid) / "comps" / f"{t}.npy")
+            n = len(res["ids"][t])
+            idx = np.arange(1, n + 1)
+            com = np.array(ndimage.center_of_mass(np.ones(comps.shape), comps, idx), float).reshape(-1, 2) if n else np.zeros((0, 2))
+            res["pos"].append(np.round(com[:, ::-1], 2).tolist())
+            res["sizes"].append(np.bincount(comps.ravel(), minlength=n + 1)[1:n + 1].astype(int).tolist())
+    return res["pos"], res["sizes"]
+
+
+def _rebuild(res: dict):
+    """The tracks from ids[t][i] (after an edit)."""
+    by_id = {}
+    for t, row in enumerate(res["ids"]):
+        for i, tid in enumerate(row):
+            if tid:
+                x, y = res["pos"][t][i]
+                by_id.setdefault(tid, []).append({"t": t, "i": i, "x": float(x), "y": float(y), "size": int(res["sizes"][t][i])})
+    res["tracks"] = [_track(tid, by_id[tid]) for tid in sorted(by_id)]
+
+
+def pick(source: str, t: int, x: float, y: float) -> dict:
+    """The object under (x, y) at frame t (pixels of the frame), or the nearest
+    one within 12 px: its index, its track (0: none), its position."""
+    res = result(source)
+    kind, sid = _parse(source)
+    if res["dims"] != 2:
+        raise ValueError("Corrections are for 2D sources")
+    if not 0 <= t < len(res["frames"]):
+        raise FileNotFoundError(t)
+    pos, _ = _objects(res, kind, sid)
+    comps = np.load(_result_dir(kind, sid) / "comps" / f"{t}.npy")
+    xi, yi = int(x), int(y)
+    i = int(comps[yi, xi]) - 1 if 0 <= yi < comps.shape[0] and 0 <= xi < comps.shape[1] else -1
+    if i < 0 and pos[t]:
+        d = np.hypot(*(np.asarray(pos[t]) + 0.5 - (x, y)).T)
+        i = int(np.argmin(d)) if d.min() < 12 else -1
+    if i < 0:
+        return {"t": t, "i": -1}
+    return {"t": t, "i": i, "track": int(res["ids"][t][i]), "x": pos[t][i][0], "y": pos[t][i][1]}
+
+
+def edit(source: str, op: str, t: int = 0, i: int = 0, t2: int = 0, i2: int = 0) -> dict:
+    """One correction of the tracks; A = object i of frame t, B = object i2
+    of frame t2.
+
+    - swap: the tracks of A and B (same frame) exchange their objects from
+      this frame on (two objects that crossed and were swapped);
+    - join: A and B in one track: the track of B goes into the track of A (they
+      may not share a frame); an object in no track joins the other's track,
+      taking the place of its object of that frame if it has one;
+    - cut: the track of A ends before A; A and what follows is a new track;
+    - untrack: A is in no track (noise, a wrong object);
+    - delete: the track of A is removed (its objects in no track)."""
+    res = result(source)
+    kind, sid = _parse(source)
+    if res["dims"] != 2:
+        raise ValueError("Corrections are for 2D sources")
+    ids = res["ids"]
+    T = len(ids)
+
+    def obj(t, i):
+        if not (0 <= t < T and 0 <= i < len(ids[t])):
+            raise ValueError("No such object")
+        return ids[t][i]
+
+    _objects(res, kind, sid)
+    before = [row[:] for row in ids]
+    new_id = max((v for row in ids for v in row), default=0) + 1
+    a = obj(t, i)
+    if op == "swap":
+        b = obj(t2, i2)
+        if t2 != t:
+            raise ValueError("Swap: pick two objects of the same frame")
+        if not a or not b or a == b:
+            raise ValueError("Swap: pick two objects of two different tracks")
+        for u in range(t, T):
+            ids[u] = [b if v == a else a if v == b else v for v in ids[u]]
+    elif op == "join":
+        b = obj(t2, i2)
+        if a and a == b:
+            raise ValueError("They are in the same track already")
+        if not a and not b:
+            if t == t2:
+                raise ValueError("Join: two objects of the same frame cannot be in one track")
+            ids[t][i] = ids[t2][i2] = new_id
+        elif not a or not b:  # an object in no track joins the other's track
+            tid, (u, k) = (b, (t, i)) if not a else (a, (t2, i2))
+            ids[u] = [0 if v == tid else v for v in ids[u]]
+            ids[u][k] = tid
+        else:
+            both = [u for u in range(T) if a in ids[u] and b in ids[u]]
+            if both:
+                raise ValueError(f"Tracks {a} and {b} are both at frame {both[0]}: cut one of them first")
+            for u in range(T):
+                ids[u] = [a if v == b else v for v in ids[u]]
+    elif op == "cut":
+        if not a:
+            raise ValueError("This object is in no track")
+        if not any(a in ids[u] for u in range(t)):
+            raise ValueError("Nothing to cut: the track starts here")
+        for u in range(t, T):
+            ids[u] = [new_id if v == a else v for v in ids[u]]
+    elif op == "untrack":
+        if not a:
+            raise ValueError("This object is in no track")
+        ids[t][i] = 0
+    elif op == "delete":
+        if not a:
+            raise ValueError("This object is in no track")
+        for u in range(T):
+            ids[u] = [0 if v == a else v for v in ids[u]]
+    else:
+        raise ValueError(f"Unknown edit {op!r}")
+    hist_p = _result_dir(kind, sid) / "history.json"
+    hist = json.loads(hist_p.read_text(encoding="utf-8")) if hist_p.exists() else []
+    hist_p.write_text(json.dumps((hist + [before])[-HISTORY:]), encoding="utf-8")
+    res["edits"] = res.get("edits", 0) + 1
+    return _save_result(res, kind, sid)
+
+
+def undo(source: str) -> dict:
+    res = result(source)
+    kind, sid = _parse(source)
+    hist_p = _result_dir(kind, sid) / "history.json"
+    hist = json.loads(hist_p.read_text(encoding="utf-8")) if hist_p.exists() else []
+    if not hist:
+        raise ValueError("Nothing to undo")
+    _objects(res, kind, sid)
+    res["ids"] = hist.pop()
+    hist_p.write_text(json.dumps(hist), encoding="utf-8")
+    res["edits"] = max(0, res.get("edits", 0) - 1)
+    return _save_result(res, kind, sid)
+
+
+def _save_result(res: dict, kind: str, sid: str) -> dict:
+    _rebuild(res)
+    hist_p = _result_dir(kind, sid) / "history.json"
+    res["undo"] = len(json.loads(hist_p.read_text(encoding="utf-8"))) if hist_p.exists() else 0
+    (_result_dir(kind, sid) / "result.json").write_text(json.dumps(res), encoding="utf-8")
+    return res
+
+
+def save_labels(source: str, dataset: str | None = None) -> dict:
+    """The tracks as track labels of a dataset image, (T, 512, 512) uint16,
+    the tracks numbered 1, 2... (objects in no track left out).
+
+    An image of a dataset (ch2d) gets its labels; an image predicted by a
+    U-Net tracking model (tk2d) is added to the dataset given (created if
+    needed), with its channels, then gets them. Saving again goes to the same
+    place."""
+    res = result(source)
+    kind, sid = _parse(source)
+    if kind not in ("ch2d", "tk2d"):
+        raise ValueError("Track labels are for images of several dates (a dataset image, or one predicted by a U-Net tracking model)")
+    d = _source_dir(kind, sid)
+    item = _tk_split(sid)[1]
+    order = {tr["id"]: k for k, tr in enumerate(res["tracks"], 1)}
+    labs = []
+    for t, row in enumerate(res["ids"]):
+        comps = np.load(_result_dir(kind, sid) / "comps" / f"{t}.npy")
+        lut = np.zeros(len(row) + 1, np.uint16)
+        lut[1:] = [order.get(v, 0) for v in row]
+        labs.append(lut[comps])
+    lab = storage.resize_labels(np.stack(labs))
+    if kind == "ch2d":
+        dd, target = d, item
+    else:
+        prev = res.get("saved_to") or {}
+        dataset = storage.check_name((dataset or prev.get("dataset") or "").strip())
+        dd = storage.dataset_dir(dataset)
+        chans = storage.resize_channels(np.load(d / "imgs" / f"{item}.npy"))
+        have = storage.channels_of(dd) if dd.exists() else None
+        if have is not None and have != chans.shape[0]:
+            raise ValueError(f"The images of {dataset!r} have {have} channel(s), this one {chans.shape[0]}")
+        target = prev["item"] if prev.get("dataset") == dataset else item
+        if prev.get("dataset") != dataset:
+            base, n = target, 1
+            while (dd / "imgs" / f"{target}.png").exists():
+                n += 1
+                target = f"{base}_{n}"
+        (dd / "imgs").mkdir(parents=True, exist_ok=True)
+        np.save(dd / "imgs" / f"{target}.npy", chans)
+        storage.composite(chans).save(dd / "imgs" / f"{target}.png")
+    (dd / "masks").mkdir(parents=True, exist_ok=True)
+    np.save(storage.labels_path(dd, target), lab)
+    png = dd / "masks" / f"{target}.png"
+    if not png.exists() or not np.asarray(Image.open(png)).any():  # the objects of all the dates
+        Image.fromarray((lab.max(0) > 0).astype(np.uint8) * 255).save(png)
+    res["saved_to"] = {"dataset": dd.name, "item": target}
+    (_result_dir(kind, sid) / "result.json").write_text(json.dumps(res), encoding="utf-8")
+    return {"dataset": dd.name, "item": target, "tracks": len(order), "frames": len(labs)}
