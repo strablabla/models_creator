@@ -2,8 +2,12 @@
 // Tracking: the objects of a sequence of masks (2D images or 3D volumes, in
 // name order) linked from frame to frame, by nearest neighbours, the Hungarian
 // algorithm or a Kalman filter; the tracks drawn over the frames.
+// Correction (2D): with "Correct" on, clicks pick two objects A and B; the
+// buttons swap, join, cut... their tracks; the result can then be saved as the
+// track labels of a dataset image (to train a U-Net tracking model).
 (() => {
-  const st = { sources: [], res: null, ver: 0, t: 0, cache: new Map(), sel: null, timer: null, method: 'hungarian' };
+  const st = { sources: [], res: null, ver: 0, t: 0, cache: new Map(), sel: null, timer: null, method: 'hungarian',
+               edit: false, picks: [] };
   const cv = $('#tk-canvas'), ctx = cv.getContext('2d');
   const src = () => st.sources.find(s => s.id === $('#tk-source').value);
   const qs = () => `source=${enc(st.res.source)}&v=${st.ver}`;
@@ -22,7 +26,7 @@
     const cur = $('#tk-source').value;
     try { st.sources = await api('/api/tracking/sources'); } catch (e) { toast(e.message, true); return; }
     fillSelect($('#tk-source'), st.sources.map(s => ({
-      value: s.id, label: `${s.kind_name} · ${s.name} · ${s.frames} frames${s.tracked ? ' · tracked' : ''}`,
+      value: s.id, label: `${s.kind_name} · ${s.name} · ${s.frames} frames${s.labels ? ' · track labels' : ''}${s.tracked ? ' · tracked' : ''}`,
     })), cur, 'No sequence: predict or annotate at least 2 images or volumes');
     sourceChanged(cur !== $('#tk-source').value || !st.res);
   }
@@ -36,13 +40,18 @@
 
   function sourceChanged(load = true) {
     const s = src();
-    $('#tk-src-info').textContent = s ? `${s.frames} frames, in name order: ${s.first} → ${s.last}` +
-      (s.dims === 3 ? '. 3D: objects in 3D, shown as a projection along Z.' : '') : '';
+    $('#tk-src-info').textContent = !s ? '' : s.kind === 'ch2d'
+      ? `${s.frames} dates, one per channel. Objects: the pixels of each channel above its Otsu threshold (inside the mask when it is drawn)${s.labels ? ', or the track labels (Labels)' : ''}.`
+      : `${s.frames} frames, in name order: ${s.first} → ${s.last}` + (s.dims === 3 ? '. 3D: objects in 3D, shown as a projection along Z.' : '');
     $('#tk-class-row').classList.toggle('hidden', !(s && s.dims === 3 && s.classes.length > 1));
     const tk = !!s && s.kind === 'tk2d';
     $('#tk-method button[data-m=unet]').classList.toggle('hidden', !tk);
     if (tk && !s.tracked) setMethod('unet');
     if (!tk && st.method === 'unet') setMethod('hungarian');
+    const lab = !!s && s.kind === 'ch2d' && s.labels;
+    $('#tk-method button[data-m=labels]').classList.toggle('hidden', !lab);
+    if (lab && !s.tracked) setMethod('labels');
+    if (!lab && st.method === 'labels') setMethod('hungarian');
     if (s && s.dims === 3) {
       fillSelect($('#tk-class'), [{ value: '0', label: 'all classes' },
         ...s.classes.map((c, i) => ({ value: String(i + 1), label: c.name }))], $('#tk-class').value);
@@ -61,13 +70,15 @@
     hungarian: 'The links of a frame are chosen together: as many objects as possible, then the smallest sum of squared distances (Hungarian algorithm). Better with dense objects.',
     kalman: 'A Kalman filter (constant velocity) predicts where each track goes; predictions and objects are paired by the Hungarian algorithm. Keeps identities when objects cross; the gap may be longer.',
     unet: 'The U-Net tracking model gave, on each object, its move to the next date: each track goes where its move points. Objects that touch or cross are shared between their tracks. Max distance: for a track whose point falls outside every object. No gap.',
+    labels: 'The track labels of the image as they are: each number is a track. To check them, or correct them (Correct, under the view).',
   };
   function setMethod(m) {
     st.method = m;
     $$('#tk-method button').forEach(b => b.classList.toggle('active', b.dataset.m === m));
     $('#tk-method-help').textContent = HELP[m];
     $$('#tk-form .tk-kalman').forEach(e => e.classList.toggle('hidden', m !== 'kalman'));
-    $('#tk-gap').disabled = m === 'unet';
+    $('#tk-gap').disabled = m === 'unet' || m === 'labels';
+    ['#tk-dist', '#tk-minsize', '#tk-minlen'].forEach(q => { $(q).disabled = m === 'labels'; });
   }
   $$('#tk-method button').forEach(b => b.addEventListener('click', () => setMethod(b.dataset.m)));
   setMethod('hungarian');
@@ -102,7 +113,8 @@
   // ---------- result ----------
   function clear() {
     stop();
-    st.res = null; st.sel = null; st.cache.clear();
+    st.res = null; st.sel = null; st.cache.clear(); st.picks = [];
+    $('#tk-edit').classList.add('hidden');
     $('#tk-metrics').innerHTML = '';
     $('#tk-table').innerHTML = '';
     $('#tk-sel').textContent = '';
@@ -112,9 +124,11 @@
     $('#tk-t-v').textContent = '';
   }
 
-  function show(res, restoreForm) {
+  // keep: after a correction, stay on the same frame
+  function show(res, restoreForm, keep = false) {
     stop();
-    st.res = res; st.ver++; st.cache.clear(); st.sel = null;
+    st.res = res; st.ver++; st.cache.clear(); st.picks = [];
+    if (!keep || !res.tracks.some(t => t.id === st.sel)) st.sel = null;
     for (const tr of res.tracks) tr.byT = new Map(tr.points.map(p => [p.t, p]));
     const p = res.params;
     if (restoreForm) {  // the form shows the parameters of the result shown
@@ -129,17 +143,19 @@
     cv.classList.remove('hidden');
     const n = res.tracks.length, nObj = res.objects.reduce((a, b) => a + b, 0);
     const mean = f => n ? res.tracks.reduce((a, t) => a + f(t), 0) / n : null;
-    const names = { nearest: 'Nearest', hungarian: 'Hungarian', kalman: 'Kalman', unet: 'U-Net' };
+    const names = { nearest: 'Nearest', hungarian: 'Hungarian', kalman: 'Kalman', unet: 'U-Net', labels: 'Labels' };
     const metric = (k, v) => `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`;
     $('#tk-metrics').innerHTML =
-      metric('Method', `${names[p.method]} <small>${res.seconds} s</small>`) +
+      metric('Method', `${names[p.method]} <small>${res.edits ? `+ ${res.edits} correction${res.edits > 1 ? 's' : ''}` : res.seconds + ' s'}</small>`) +
       metric('Tracks', `${n}${res.dropped ? ` <small>+ ${res.dropped} short</small>` : ''}`) +
       metric('Objects / frame', (nObj / res.frames.length).toFixed(1)) +
       metric('Mean length', n ? `${mean(t => t.n).toFixed(1)} <small>frames</small>` : '–') +
       metric('Mean speed', n ? `${mean(t => t.speed).toFixed(1)} <small>px / frame</small>` : '–');
     renderTable();
     $('#tk-t').max = res.frames.length - 1;
-    go(0);
+    renderEdit();
+    go(keep ? st.t : 0);
+    if (st.sel != null) $$('#tk-table tr[data-id]').forEach(r => r.classList.toggle('sel', +r.dataset.id === st.sel));
   }
 
   function renderTable() {
@@ -251,13 +267,30 @@
       }
     }
     ctx.globalAlpha = 1;
+    // the picked objects: a ring, dashed when at another frame
+    st.picks.forEach((k, n) => {
+      const x = (k.x + 0.5) * s, y = (k.y + 0.5) * s;
+      ctx.setLineDash(k.t === t ? [] : [4, 4]);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(10, 7 * s), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = '700 14px system-ui, sans-serif';
+      ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
+      const lx = x - Math.max(10, 7 * s) - 12, ly = y - Math.max(10, 7 * s);
+      ctx.strokeText('AB'[n], lx, ly); ctx.fillText('AB'[n], lx, ly);
+    });
   }
 
-  // a click on an object (or near a trail) selects its track
+  // a click on an object (or near a trail) selects its track; in correction
+  // mode, it picks the object (A, then B)
   cv.addEventListener('click', e => {
     if (!st.res) return;
     const r = cv.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top, s = st.scale || 1;  // screen pixels
+    if (st.edit) return pickAt(x / s, y / s);
     const trail = +$('#tk-trail').value;
     let best = null, bestD = Infinity;
     for (const tr of st.res.tracks) {
@@ -269,6 +302,86 @@
     }
     if (best != null && bestD < 15) select(best, false);
     else if (st.sel != null) select(st.sel, false);  // click in the void: unselect
+  });
+
+  // ---------- correction ----------
+  const canEdit = () => st.res && st.res.dims === 2;
+  const canSave = () => st.res && ['ch2d', 'tk2d'].includes(st.res.kind);
+  function renderEdit() {
+    $('#tk-edit').classList.toggle('hidden', !canEdit());
+    if (!canEdit()) return;
+    $('#tk-save-labels').classList.toggle('hidden', !canSave());
+    const sv = st.res.saved_to;
+    $('#tk-saved').textContent = sv ? `saved: ${sv.dataset} › ${sv.item}` : '';
+    $('#tk-undo').disabled = !st.res.undo;
+    renderPicks();
+  }
+  function renderPicks() {
+    const d = k => `<b>${'AB'[st.picks.indexOf(k)]}</b> ${k.track ? `track ${k.track}` : 'no track'}, date ${k.t}`;
+    $('#tk-picks').innerHTML = !st.edit ? 'Turn on to pick objects and correct their tracks.'
+      : st.picks.length ? st.picks.map(d).join(' · ') + (st.picks.length === 1 ? ' · then B (another date: ← →)' : '')
+      : 'Click an object (A), then another (B).';
+    const n = st.picks.length, [A, B] = st.picks;
+    const ok = {
+      swap: n === 2 && A.t === B.t && A.track && B.track && A.track !== B.track,
+      // two tracks (or two loose objects) of the same date cannot become one
+      join: n === 2 && !(A.track && A.track === B.track) && !(A.t === B.t && !!A.track === !!B.track),
+      cut: n >= 1 && !!A.track, untrack: n >= 1 && !!A.track, delete: n >= 1 && !!A.track,
+    };
+    $$('#tk-edit [data-op]').forEach(b => { b.disabled = !st.edit || !ok[b.dataset.op]; });
+  }
+  $('#tk-editmode').addEventListener('change', e => {
+    st.edit = e.target.checked; st.picks = [];
+    renderPicks(); draw();
+  });
+  async function pickAt(x, y) {
+    try {
+      const k = await api(`/api/tracking/pick?source=${enc(st.res.source)}&t=${st.t}&x=${x}&y=${y}`);
+      if (k.i < 0) { st.picks = []; }
+      else {
+        const same = st.picks.findIndex(q => q.t === k.t && q.i === k.i);
+        if (same >= 0) st.picks.splice(same, 1);
+        else st.picks = st.picks.length >= 2 ? [k] : [...st.picks, k];
+      }
+      renderPicks(); draw();
+    } catch (err) { toast(err.message, true); }
+  }
+  async function doEdit(op) {
+    const [A, B] = st.picks;
+    if (!A) return;
+    const btn = $(`#tk-edit [data-op="${op}"]`);
+    if (btn.disabled) return;
+    try {
+      const r = await api('/api/tracking/edit', { method: 'POST', json: {
+        source: st.res.source, op, t: A.t, i: A.i, t2: B ? B.t : 0, i2: B ? B.i : 0 } });
+      show(r, false, true);
+    } catch (err) { toast(err.message, true); }
+  }
+  $$('#tk-edit [data-op]').forEach(b => b.addEventListener('click', () => doEdit(b.dataset.op)));
+  async function undo() {
+    if (!st.res || !st.res.undo) return;
+    try { show(await api('/api/tracking/undo', { method: 'POST', json: { source: st.res.source } }), false, true); }
+    catch (err) { toast(err.message, true); }
+  }
+  $('#tk-undo').addEventListener('click', undo);
+  $('#tk-save-labels').addEventListener('click', async () => {
+    const res = st.res, s = src();
+    let dataset = null;
+    if (res.kind === 'ch2d') {
+      if (s && s.labels && !confirm(`Replace the track labels of ${s.item} (dataset ${s.dataset}) with these ${res.tracks.length} tracks?`)) return;
+    } else {
+      const same = DATASETS.filter(d => d.channels === (s ? s.frames : 0)).map(d => d.name);
+      dataset = prompt(`The image and its ${res.tracks.length} tracks go to the dataset (existing or new)` +
+        (same.length ? `.\nDatasets with ${s.frames} channels: ${same.join(', ')}` : ''), res.saved_to?.dataset || same[0] || 'tracks');
+      if (!dataset) return;
+    }
+    try {
+      const r = await api('/api/tracking/save_labels', { method: 'POST', json: { source: res.source, dataset } });
+      res.saved_to = { dataset: r.dataset, item: r.item };
+      renderEdit();
+      refreshDatasets().catch(() => {});
+      toast(`${r.tracks} track(s) saved as the track labels of ${r.dataset} › ${r.item}`);
+    } catch (err) { toast(err.message, true); }
   });
 
   // ---------- playing ----------
@@ -304,6 +417,14 @@
     if (e.key === 'ArrowLeft') { e.preventDefault(); stop(); go(st.t - 1); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); stop(); go(st.t + 1); }
     else if (e.key === ' ') { e.preventDefault(); play(); }
+    else if (st.edit && canEdit() && !e.altKey && !e.metaKey) {
+      const k = e.key.toLowerCase();
+      if (e.ctrlKey && k === 'z') { e.preventDefault(); undo(); }
+      else if (e.ctrlKey) return;
+      else if (k === 'escape') { st.picks = []; renderPicks(); draw(); }
+      else if (k === 'delete') doEdit('delete');
+      else if ({ s: 'swap', j: 'join', c: 'cut', u: 'untrack' }[k]) doEdit({ s: 'swap', j: 'join', c: 'cut', u: 'untrack' }[k]);
+    }
   });
 
   clear();
