@@ -182,8 +182,62 @@
     if (!is3d && ep.dataset.mode === '3d') { ep.dataset.v3d = ep.value; ep.value = ep.dataset.v2d || 30; }
     ep.dataset.mode = is3d ? '3d' : '2d';
     renderTask();
+    renderInit();
     renderFramework();
   }
+
+  // ---------- starting from an existing model ----------
+  // The models whose weights fit the selected dataset: nnU-Net for a 3D one;
+  // for a 2D one a U-Net with as many input channels, of the same kind (tracking or not).
+  function initCandidates() {
+    const { is3d, name } = selected();
+    if (is3d) return MODELS.filter(m => m.framework === 'nnunet');
+    const d = DATASETS.find(x => x.name === name);
+    const tk = $('#tr-task').value === 'tracking';
+    return MODELS.filter(m => {
+      if (m.framework === 'nnunet' || !m.config) return false;
+      if ((m.config.task === 'tracking') !== tk) return false;
+      if (tk) return m.framework === 'pytorch';
+      return (m.config.in_channels || 3) === ((d && d.channels) || 3) && (m.config.out_channels || 1) === 1;
+    });
+  }
+
+  function initModel() {
+    const v = $('#tr-init').value;
+    return v ? MODELS.find(m => m.name === v) : null;
+  }
+
+  function renderInit() {
+    const sel = $('#tr-init'), cur = sel.value;
+    const list = initCandidates();
+    sel.innerHTML = '<option value="">New network (random weights)</option>' +
+      list.map(m => `<option value="${escapeHtml(m.name)}">${escapeHtml(m.name)} · ${FRAMEWORK_NAMES[m.framework] || ''}` +
+                    `${m.dataset ? ` · trained on "${escapeHtml(m.dataset)}"` : ''}</option>`).join('');
+    if (list.some(m => m.name === cur)) sel.value = cur;
+    const m = initModel(), { is3d, name } = selected();
+    // the size of the network is that of the starting model
+    $$('#train-form select[name=base], #train-form select[name=depth], #train-form select[name=configuration]')
+      .forEach(e => { e.disabled = !!m; });
+    if (m && m.config) {
+      if (is3d) form.elements.configuration.value = m.config.configuration;
+      else { form.elements.base.value = m.config.base; form.elements.depth.value = m.config.depth; }
+    }
+    const note = $('#tr-init-note');
+    note.classList.toggle('hidden', !m);
+    if (m) {
+      note.innerHTML = `Starts from the weights of <b>${escapeHtml(m.name)}</b> and trains them further on ` +
+        `"${escapeHtml(name)}": ${is3d ? 'same configuration and plans (patch, spacing, normalization) as this model' :
+          `same network (${m.config.base} base filters, depth ${m.config.depth})`}, framework ${FRAMEWORK_NAMES[m.framework]}. ` +
+        (is3d ? 'With other classes, only the last layer starts afresh. ' :
+          'A smaller learning rate than for a new network (e.g. 0.0001) keeps more of what it learnt. ') +
+        'Give the new model another name to keep the old one.';
+    }
+    const d = (is3d ? VOLUME_SETS : DATASETS).find(x => x.name === name);
+    $('#tr-review-n').textContent = d && d.to_review ? `(${d.to_review} in this dataset)` : '(none in this dataset)';
+  }
+  $('#tr-init').addEventListener('change', () => { renderInit(); renderFramework(); });
+  $('#tr-task').addEventListener('change', renderInit);
+  bus.on('models', () => renderInit());
 
   // U-Net tracking: only for a dataset with track labels
   function renderTask() {
@@ -211,6 +265,8 @@
         'iterations to check, or train on a machine with an NVIDIA GPU. The best model (EMA pseudo Dice) is saved after each improvement.';
       return;
     }
+    const m = initModel();
+    if (m) { $('#tr-framework').innerHTML = `Framework: <b>${FRAMEWORK_NAMES[m.framework]}</b> (that of the starting model)`; return; }
     if (!SETTINGS) return;
     $('#tr-framework').innerHTML = `Framework: <b>${FRAMEWORK_NAMES[SETTINGS.framework]}</b> · <a href="#" id="tr-fw-link">change in Settings</a>`;
     $('#tr-fw-link').addEventListener('click', e => { e.preventDefault(); showTab('settings'); });
@@ -225,10 +281,12 @@
       model_name: fd.get('model_name').trim(),
       epochs: +fd.get('epochs'), val_split: +fd.get('val_split'),
       only_annotated: fd.get('only_annotated') === 'on',
+      skip_to_review: fd.get('skip_to_review') === 'on',
+      init_model: fd.get('init_model') || null,
     };
     if (is3d) {
       Object.assign(cfg, {
-        framework: 'nnunet', configuration: fd.get('configuration'),
+        framework: 'nnunet', configuration: form.elements.configuration.value,
         iterations: +fd.get('iterations'), val_iterations: +fd.get('val_iterations'),
         sparse: fd.get('sparse') === 'on', final_validation: fd.get('final_validation') === 'on',
       });
@@ -236,7 +294,7 @@
       Object.assign(cfg, {
         task: fd.get('task'),
         batch_size: +fd.get('batch_size'), lr: +fd.get('lr'),
-        base: +fd.get('base'), depth: +fd.get('depth'), augment: fd.get('augment') === 'on',
+        base: +form.elements.base.value, depth: +form.elements.depth.value, augment: fd.get('augment') === 'on',
       });
     }
     $('#tr-msg').textContent = '';
@@ -270,7 +328,7 @@
       for (const d of list) {
         const o = document.createElement('option');
         o.value = prefix + d.name;
-        o.textContent = `${d.name} (${d.annotated}/${d.count} ${what} annotated)`;
+        o.textContent = `${d.name} (${d.annotated}/${d.count} ${what} annotated${d.to_review ? `, ${d.to_review} to verify` : ''})`;
         g.appendChild(o);
       }
       sel.appendChild(g);
@@ -298,11 +356,13 @@
       const c = m.config || {};
       const cls = (m.classes || []).map(x => x.name).join(', ');
       return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}" · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}${m.size_mb} MB
-          <br>${c.configuration || ''}${c.patch_size ? `, patch ${c.patch_size.join('×')}` : ''}${c.folds > 1 ? `, ${c.folds} folds` : ''}${cls ? ` · ${escapeHtml(cls)}` : ''}</div>
+          <br>${c.configuration || ''}${c.patch_size ? `, patch ${c.patch_size.join('×')}` : ''}${c.folds > 1 ? `, ${c.folds} folds` : ''}${cls ? ` · ${escapeHtml(cls)}` : ''}
+          ${m.init_model ? `<br>started from "${escapeHtml(m.init_model)}"` : ''}</div>
         ${b ? `<div class="small">epoch ${b.epoch} · EMA pseudo Dice ${fmtPct(b.val.ema_dice)}${m.validation && m.validation.dice != null ? ` · validation Dice ${fmtPct(m.validation.dice)}` : ''}</div>` : ''}`;
     }
     return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}" · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}${m.size_mb} MB
-          ${m.config ? `<br>${m.config.task === 'tracking' ? `<b>tracking</b>, ${m.config.frames} dates · ` : ''}${m.config.base} base filters, depth ${m.config.depth}${m.config.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} channels in` : ''}` : ''}</div>
+          ${m.config ? `<br>${m.config.task === 'tracking' ? `<b>tracking</b>, ${m.config.frames} dates · ` : ''}${m.config.base} base filters, depth ${m.config.depth}${m.config.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} channels in` : ''}` : ''}
+          ${m.init_model ? `<br>started from "${escapeHtml(m.init_model)}"` : ''}</div>
         ${b ? `<div class="small">epoch ${b.epoch} · loss ${fmtNum(b.val.loss, 3)} · acc ${fmtPct(b.val.accuracy)} · ${b.val.disp_err != null ? `move error ${b.val.disp_err.toFixed(2)} px` : `recall ${fmtPct(b.val.recall)}`}</div>` : ''}`;
   }
 

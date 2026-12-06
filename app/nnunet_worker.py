@@ -10,6 +10,10 @@ After each epoch that improves the EMA pseudo Dice, the model (plans,
 dataset.json and a checkpoint holding only what inference needs) is exported
 to the job's export folder.
 
+With "init_plans" and "init_weights" in the job, the training starts from an
+existing model: its plans replace nnU-Net's planning (same network, patch,
+spacing and normalization) and its weights replace the random ones.
+
 Its own process because nnU-Net reads its folders from environment variables
 when first imported, starts data augmentation processes, and can only be
 stopped cleanly by ending the whole process tree.
@@ -49,6 +53,26 @@ def export_model(trainer, dest: str):
     }, os.path.join(tmp, "fold_0", "checkpoint_best.pth"))
     shutil.rmtree(dest, ignore_errors=True)
     os.replace(tmp, dest)
+
+
+def load_init_weights(network, path: str) -> int:
+    """The weights of the starting model into the network. Every layer must
+    match, except the last ones (seg_layers), which depend on the number of
+    classes: they keep their random start when it differs. Returns how many
+    of them did."""
+    import torch
+    weights = torch.load(path, map_location="cpu", weights_only=True)["network_weights"]
+    net = getattr(network, "module", network)
+    net = getattr(net, "_orig_mod", net)
+    own = net.state_dict()
+    bad = [k for k in own if ".seg_layers." not in k and (k not in weights or weights[k].shape != own[k].shape)]
+    if bad:
+        raise RuntimeError(f"The network of the starting model does not match this one ({len(bad)} layers differ, "
+                           f"e.g. {bad[0]})")
+    kept = {k: v for k, v in weights.items() if k in own and v.shape == own[k].shape}
+    own.update(kept)
+    net.load_state_dict(own)
+    return len(own) - len(kept)
 
 
 def hook(trainer, job):
@@ -144,9 +168,19 @@ def main(job_path):
     emit(phase="fingerprint", message="nnU-Net: checking the dataset and analysing the volumes…")
     extract_fingerprints([did], num_processes=nproc, check_dataset_integrity=True, clean=True,
                          verbose=False, show_progress_bar=False)
-    emit(phase="planning", message="nnU-Net: planning the network (patch size, spacing, batch size)…")
-    plan_experiments([did])
-    plans = load_json(os.path.join(pre, "nnUNetPlans.json"))
+    if job.get("init_plans"):
+        emit(phase="planning", message="nnU-Net: taking the plans of the starting model…")
+        plans = load_json(job["init_plans"])
+        plans["dataset_name"] = job["dataset_name"]
+        os.makedirs(pre, exist_ok=True)
+        save_json(plans, os.path.join(pre, "nnUNetPlans.json"), sort_keys=False)
+        # what planning does besides the plans: dataset.json next to them, for preprocessing
+        from nnunetv2.paths import nnUNet_raw
+        shutil.copy(os.path.join(str(nnUNet_raw), job["dataset_name"], "dataset.json"), pre)
+    else:
+        emit(phase="planning", message="nnU-Net: planning the network (patch size, spacing, batch size)…")
+        plan_experiments([did])
+        plans = load_json(os.path.join(pre, "nnUNetPlans.json"))
     available = list(plans["configurations"])
     if cfg not in available:
         raise RuntimeError(f"nnU-Net did not plan '{cfg}' for this dataset (planned: {', '.join(available)}). "
@@ -166,6 +200,11 @@ def main(job_path):
     trainer.num_iterations_per_epoch = job["iterations"]
     trainer.num_val_iterations_per_epoch = job["val_iterations"]
     trainer.save_every = 10 ** 9  # the best model is exported after each improvement
+    if job.get("init_weights"):
+        trainer.initialize()
+        fresh = load_init_weights(trainer.network, job["init_weights"])
+        emit(phase="planning", message="nnU-Net: weights of the starting model loaded" +
+             (f" ({fresh} output layers start afresh: other classes)" if fresh else ""))
     hook(trainer, job)
     emit(phase="training", message="nnU-Net: starting the data augmentation processes…")
     trainer.run_training()

@@ -344,6 +344,7 @@
     else if (k === 'h') { $('#mask-visible').checked = !$('#mask-visible').checked; opacity(); }
     else if (k === 'o') { $('#mask-outline').checked = !$('#mask-outline').checked; render(); }
     else if (k === '0') fit();
+    else if (k === 'v') markVerified();
     else if (k === 'arrowleft' || k === 'a') { e.preventDefault(); go(st.idx - 1); }
     else if (k === 'arrowright' || k === 'd') { e.preventDefault(); go(st.idx + 1); }
     else if (k === 'enter' && st.tool === 'polygon') closePolygon(e.shiftKey);
@@ -401,6 +402,7 @@
     if (th) { th.classList.add('sel'); th.scrollIntoView({ block: 'nearest' }); }
     $('#an-name').textContent = it.name;
     $('#an-pos').textContent = `${i + 1} / ${st.items.length}`;
+    renderReview();
     $('#an-dirty').textContent = '';
     const base = `/api/datasets/${enc(st.ds)}`;
     try {
@@ -430,19 +432,53 @@
 
   function updateCount() {
     const a = st.items.filter(i => i.annotated).length;
-    $('#an-count').textContent = `${a} / ${st.items.length} annotated`;
+    const r = st.items.filter(i => i.to_review).length;
+    $('#an-count').textContent = `${a} / ${st.items.length} annotated` + (r ? ` · ${r} to verify` : '');
   }
+
+  // ---------- predicted masks to verify ----------
+  function renderReview() {
+    const it = st.items[st.idx];
+    const on = !!(it && it.to_review);
+    $('#an-review').classList.toggle('hidden', !on);
+    $('#an-verified').classList.toggle('hidden', !on);
+  }
+
+  async function markVerified() {
+    const it = st.items[st.idx];
+    if (!it || !it.to_review) return;
+    if (st.dirty && !(await save())) return;
+    try {
+      await api(`/api/datasets/${enc(st.ds)}/review/${enc(it.name)}`, { method: 'PUT', json: { to_review: false } });
+    } catch (e) { toast(e.message, true); return; }
+    it.to_review = false;
+    const th = $(`.thumb[data-i="${st.idx}"] .rev`);
+    if (th) th.remove();
+    renderReview();
+    updateCount();
+    // on to the next one to verify, after this one, then from the start
+    const n = st.items.length;
+    for (let k = 1; k < n; k++) {
+      const j = (st.idx + k) % n;
+      if (st.items[j].to_review) { if ($('#an-only-review').checked) renderList(); go(j); return; }
+    }
+    toast('All the masks of this dataset are verified');
+    if ($('#an-only-review').checked) renderList();
+  }
+  $('#an-verified').addEventListener('click', markVerified);
 
   function renderList() {
     const el = $('#an-list');
     el.innerHTML = '';
-    const onlyEmpty = $('#an-only-empty').checked;
+    const onlyEmpty = $('#an-only-empty').checked, onlyReview = $('#an-only-review').checked;
     st.items.forEach((it, i) => {
       if (onlyEmpty && it.annotated && i !== st.idx) return;
+      if (onlyReview && !it.to_review && i !== st.idx) return;
       const d = document.createElement('div');
       d.className = 'thumb' + (i === st.idx ? ' sel' : '');
       d.dataset.i = i;
-      d.innerHTML = `<img loading="lazy"><span class="dot${it.annotated ? ' on' : ''}"></span><span class="nm"></span>`;
+      d.innerHTML = `<img loading="lazy"><span class="dot${it.annotated ? ' on' : ''}"></span>` +
+        (it.to_review ? '<span class="rev" title="Prediction to verify">?</span>' : '') + '<span class="nm"></span>';
       $('img', d).src = `/api/datasets/${enc(st.ds)}/image/${enc(it.name)}?size=128`;
       $('.nm', d).textContent = it.name;
       d.title = it.name;
@@ -452,6 +488,7 @@
     updateCount();
   }
   $('#an-only-empty').addEventListener('change', renderList);
+  $('#an-only-review').addEventListener('change', renderList);
 
   function showEmpty(msg) {
     $('#stage-empty').textContent = msg;
@@ -459,6 +496,8 @@
     box.classList.add('hidden');
     $('#an-name').textContent = '';
     $('#an-pos').textContent = '';
+    $('#an-review').classList.add('hidden');
+    $('#an-verified').classList.add('hidden');
   }
 
   async function openDataset(name) {

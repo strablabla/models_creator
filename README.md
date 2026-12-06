@@ -139,6 +139,28 @@ validation. Precision is computed too and kept in the model file. The best model
 validation loss) is saved after each epoch that improves it, so stopping a training keeps
 the best model so far.
 
+### Correcting predictions and training again
+
+1. **Inference**: predict new images with a model, then **→ Dataset** copies the images and
+   their predicted masks into a dataset (existing or new). These masks are marked **to
+   verify** (an orange `?` on the thumbnail).
+2. **Annotation** (or Annotation 3D): the "to verify" filter shows only them. Correct each
+   mask, then **✓ Verified** (key V in Annotation): the mark goes, and the next image to
+   verify opens. A count of those left is under the filters, and on the dataset card.
+3. **Training**: "Leave out the masks still to verify" (checked by default) trains only on
+   the verified masks and the ones annotated by hand, so that the errors of the old model are
+   not learnt back. **Start from** an existing model trains its weights further
+   (fine-tuning) instead of random ones: the network keeps the size of that model (base
+   filters and depth; for nnU-Net its configuration and plans: patch, spacing,
+   normalization) and its framework, whatever Settings say. Only the models that fit the
+   dataset are offered: same number of channels, same kind (one mask or tracking), nnU-Net
+   for a 3D dataset. A smaller learning rate (e.g. 0.0001) keeps more of what the model
+   learnt. With nnU-Net and other classes than the starting model's, only the last layer
+   starts afresh. The model card then says what it was started from.
+
+The marks are kept in `to_review.json` in the folder of a 2D dataset, and in `meta.json`
+(`"to_review": true`) for a 3D one.
+
 *Model*: "U-Net · one mask" is the classic U-Net. "U-Net tracking" is for images whose
 channels are dates, with track labels (see Data): the network looks at a window of three
 dates (t − 1, t, t + 1) and gives where the objects are at t and, on their pixels, how far

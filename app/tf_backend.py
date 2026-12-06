@@ -93,12 +93,33 @@ def _arrays(pairs):
     return x, y
 
 
+def init_model(cfg, n_in: int):
+    """The Keras model cfg["init_model"] with its weights (read in safe mode),
+    to train further; its size replaces the one of the form."""
+    name = cfg["init_model"]
+    model = keras.models.load_model(storage.model_path(name), compile=False, safe_mode=True)
+    shape_in, shape_out = model.input_shape, model.output_shape
+    if shape_in[-1] != n_in:
+        raise RuntimeError(f"{name} takes {shape_in[-1]} channel(s), the images of this dataset have {n_in}")
+    if shape_out[-1] != 1:
+        raise RuntimeError(f"{name} gives {shape_out[-1]} outputs: a training starts only from a one-mask U-Net")
+    try:
+        meta = json.loads(storage.model_meta_path(name).read_text(encoding="utf-8"))
+        cfg["base"], cfg["depth"] = meta["config"]["base"], meta["config"]["depth"]
+    except (OSError, ValueError, KeyError):
+        pass
+    return model
+
+
 def train(trainer, cfg, train_names, val_names, batch, rng):
     from .training import Counts
 
     tf.keras.utils.set_random_seed(cfg.get("seed", 0))
     n_in = cfg.get("in_channels", 3)
-    model = build_unet(cfg["base"], cfg["depth"], in_channels=n_in)
+    if cfg.get("init_model"):
+        model = init_model(cfg, n_in)
+    else:
+        model = build_unet(cfg["base"], cfg["depth"], in_channels=n_in)
     bs = cfg["batch_size"]
     batches = (len(train_names) + bs - 1) // bs
     # cosine decay over the whole training, as the PyTorch side does per epoch

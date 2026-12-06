@@ -62,8 +62,9 @@
       <select id="an-dataset"></select>
       <div class="row small">
         <label><input type="checkbox" id="an-only-empty"> not annotated</label>
-        <span id="an-count" class="muted"></span>
+        <label title="Masks copied from predictions (Inference › → Dataset) and not yet verified"><input type="checkbox" id="an-only-review"> to verify</label>
       </div>
+      <div id="an-count" class="muted small"></div>
       <div id="an-list" class="thumbs"></div>
       <div class="drop small-drop" id="an-drop">+ Drop images</div>
     </aside>
@@ -108,6 +109,8 @@
         <span id="an-name"></span>
         <button id="next" title="Next image (→, D)">▶</button>
         <span id="an-dirty" class="muted"></span>
+        <span id="an-review" class="review-tag hidden" title="This mask is a prediction: correct it if needed, then mark it as verified">to verify</span>
+        <button id="an-verified" class="ok-btn hidden" title="The mask is right (corrected if needed): it is no longer a prediction to verify, and trainings use it. Goes to the next image to verify. (V)">✓ Verified</button>
         <span class="spacer"></span>
         <button id="delete-item" class="danger" title="Remove this image from the dataset">Delete image</button>
         <span class="muted" id="an-pos"></span>
@@ -123,8 +126,9 @@
       <select id="a3-dataset"></select>
       <div class="row small">
         <label><input type="checkbox" id="a3-only-empty"> not annotated</label>
-        <span id="a3-count" class="muted"></span>
+        <label title="Labels copied from predictions (Inference › → Dataset) and not yet verified"><input type="checkbox" id="a3-only-review"> to verify</label>
       </div>
+      <div id="a3-count" class="muted small"></div>
       <div id="a3-list" class="thumbs"></div>
       <div class="classes-box">
         <div class="row"><b class="small">Classes</b><span class="spacer"></span>
@@ -170,6 +174,8 @@
         <span id="a3-name"></span>
         <button id="a3-next" title="Next volume">▶</button>
         <span id="a3-dirty" class="muted"></span>
+        <span id="a3-review" class="review-tag hidden" title="These labels are a prediction: correct them if needed, then mark them as verified">to verify</span>
+        <button id="a3-verified" class="ok-btn hidden" title="The labels are right (corrected if needed): they are no longer a prediction to verify, and trainings use them. Goes to the next volume to verify.">✓ Verified</button>
         <div class="slicer">
           <input type="range" id="a3-slice" min="0" max="0" value="0" title="Slice (mouse wheel, ↑ ↓; Shift = 10 at a time)">
           <canvas id="a3-strip" height="4" title="Slices holding labels"></canvas>
@@ -196,6 +202,9 @@
           <option value="tracking">U-Net tracking · objects and their moves at each date</option>
         </select></label>
       <div class="note small hidden" id="tr-task-note"></div>
+      <label title="Train further a model already trained (fine-tuning), for example on its predictions once corrected, instead of starting from random weights">Start from
+        <select name="init_model" id="tr-init"><option value="">New network (random weights)</option></select></label>
+      <div class="note small hidden" id="tr-init-note"></div>
       <label>Model name <input name="model_name" id="tr-name" required></label>
       <div class="two">
         <label>Epochs <input type="number" name="epochs" id="tr-epochs" value="30" min="1"></label>
@@ -219,6 +228,7 @@
       </div>
       <label class="check only-2d"><input type="checkbox" name="augment" checked> Augmentation (rotations, flips, brightness)</label>
       <label class="check"><input type="checkbox" name="only_annotated" checked> <span class="only-2d">Annotated images only</span><span class="only-3d hidden">Annotated volumes only</span></label>
+      <label class="check" title="Masks copied from predictions and not yet marked as verified in Annotation"><input type="checkbox" name="skip_to_review" checked> <span>Leave out the <span class="only-2d">masks</span><span class="only-3d hidden">labels</span> still to verify <span class="muted" id="tr-review-n"></span></span></label>
       <label class="check only-3d hidden" title="nnU-Net ignore label: the Z slices without any label are not learnt as background. For volumes annotated on some slices only."><input type="checkbox" name="sparse"> Slices without labels are not annotated (ignored)</label>
       <label class="check only-3d hidden" title="At the end, nnU-Net predicts the whole validation volumes with the best model and computes their Dice"><input type="checkbox" name="final_validation" checked> Final validation on whole volumes</label>
       <div class="note only-3d hidden small" id="tr-nnunet-note"></div>

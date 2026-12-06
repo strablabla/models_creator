@@ -3,7 +3,11 @@
     imgs/<item>.npy     the volume, (Z, Y, X), in its own type (uint8, uint16, float32...)
     labels/<item>.npy   uint8 labels of the same shape: 0 = background, 1..N = classes
     view/<item>.npy     uint8 copy of the image for display (made when first needed)
-    meta.json           {"classes": [{"name", "color"}, ...], "items": {item: {"spacing": [z, y, x]}}}
+    meta.json           {"classes": [{"name", "color"}, ...],
+                         "items": {item: {"spacing": [z, y, x], "to_review": true}}}
+
+"to_review": labels predicted by a model and not yet checked (copied by
+"-> Dataset" in Inference 3D); trainings leave these volumes out unless asked.
 
 Volumes come from multi-page TIFF files or from folders of 2D slices. The same
 layout serves the 3D inference sessions (data/inference3d/<id>/).
@@ -357,6 +361,7 @@ def list_datasets():
             continue
         items = list_items_in(d)
         out.append({"name": d.name, "count": len(items), "annotated": sum(i["annotated"] for i in items),
+                    "to_review": sum(i["to_review"] for i in items),
                     "classes": read_meta(d)["classes"]})
     return out
 
@@ -381,6 +386,7 @@ def list_items_in(d: Path):
             slices = int((per_z > 0).sum())
             annotated = slices > 0
         items.append({"name": p.stem, "shape": list(shape), "annotated": annotated, "labeled_slices": slices,
+                      "to_review": bool(meta["items"].get(p.stem, {}).get("to_review")),
                       "spacing": meta["items"].get(p.stem, {}).get("spacing", [1.0, 1.0, 1.0])})
     return items
 
@@ -500,6 +506,20 @@ def delete_item(name: str, item: str):
     write_meta(d, meta)
 
 
+def set_review(name: str, item: str, on: bool):
+    d = dataset_dir(name)
+    check_name(item)
+    if not (d / "imgs" / f"{item}.npy").exists():
+        raise FileNotFoundError(item)
+    meta = read_meta(d)
+    entry = meta["items"].setdefault(item, {})
+    if on:
+        entry["to_review"] = True
+    else:
+        entry.pop("to_review", None)
+    write_meta(d, meta)
+
+
 def delete_dataset(name: str):
     shutil.rmtree(dataset_dir(name))
 
@@ -523,7 +543,7 @@ def add_volume(name: str, item: str, image: np.ndarray, lab: np.ndarray, spacing
         stem = f"{item}_{n}"
     np.save(d / "imgs" / f"{stem}.npy", image)
     np.save(d / "labels" / f"{stem}.npy", lab.astype(np.uint8))
-    meta["items"][stem] = {"spacing": [float(s) for s in spacing]}
+    meta["items"][stem] = {"spacing": [float(s) for s in spacing], "to_review": True}
     if classes and not meta["classes"]:
         meta["classes"] = [dict(c) for c in classes]
     top = int(lab.max())

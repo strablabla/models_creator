@@ -132,8 +132,8 @@ function datasetCard(d, is3d) {
   const c = document.createElement('div');
   c.className = 'card';
   const what = is3d
-    ? `${d.count} volume${d.count === 1 ? '' : 's'} · ${d.annotated} annotated · ${d.classes.length} class${d.classes.length === 1 ? '' : 'es'}`
-    : `${d.count} images · ${d.annotated} annotated${d.channels && d.channels !== 3 ? ` · ${d.channels} channels` : ''}${d.tracks ? ` · ${d.tracks} with track labels` : ''}`;
+    ? `${d.count} volume${d.count === 1 ? '' : 's'} · ${d.annotated} annotated${d.to_review ? ` · ${d.to_review} to verify` : ''} · ${d.classes.length} class${d.classes.length === 1 ? '' : 'es'}`
+    : `${d.count} images · ${d.annotated} annotated${d.to_review ? ` · ${d.to_review} to verify` : ''}${d.channels && d.channels !== 3 ? ` · ${d.channels} channels` : ''}${d.tracks ? ` · ${d.tracks} with track labels` : ''}`;
   c.innerHTML = `
     <div class="title"></div>
     <div class="muted small">${what}</div>

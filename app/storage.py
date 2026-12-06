@@ -12,9 +12,14 @@ per date) where each object has its number (0 = background, 1, 2...: the same
 number at every date) is stored as masks/<item>.npy, (T, 512, 512) uint16,
 beside the PNG mask (the objects of all the dates, unless a PNG mask of the
 same name was given too, e.g. their whole tracks). Annotation edits the PNG
-only; track labels are made in Processing › Tracking (tracking.save_labels).
+only.
+
+to_review.json: the items whose mask is a prediction not yet checked (copied
+by "-> Dataset" in Inference). Annotation removes an item from it when its mask
+is marked as verified; trainings leave these items out unless asked.
 """
 import io
+import json
 import re
 import shutil
 from pathlib import Path
@@ -171,6 +176,7 @@ def list_datasets():
             "name": d.name,
             "count": len(items),
             "annotated": sum(1 for i in items if i["annotated"]),
+            "to_review": sum(1 for i in items if i["to_review"]),
             "channels": channels_of(d) or 3,
             "tracks": len(list((d / "masks").glob("*.npy"))) if (d / "masks").exists() else 0,
         })
@@ -183,13 +189,45 @@ def list_items(name: str):
     if not imgs.exists():
         return []
     items = []
+    review = review_set(d)
     for p in sorted(imgs.glob("*.png"), key=lambda p: natural_key(p.stem)):
         m = d / "masks" / p.name
         annotated = False
         if m.exists():
             annotated = bool(np.asarray(Image.open(m)).any())
-        items.append({"name": p.stem, "annotated": annotated})
+        items.append({"name": p.stem, "annotated": annotated, "to_review": p.stem in review})
     return items
+
+
+REVIEW_FILE = "to_review.json"
+
+
+def review_set(d: Path) -> set:
+    try:
+        return set(json.loads((d / REVIEW_FILE).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
+
+
+def mark_review(name: str, items, on: bool = True):
+    """Puts items on the list of the masks to verify (on) or takes them off."""
+    d = dataset_dir(name)
+    review = review_set(d)
+    for it in items:
+        check_name(it)
+        if on:
+            if not (d / "imgs" / f"{it}.png").exists():
+                raise FileNotFoundError(it)
+            review.add(it)
+        else:
+            review.discard(it)
+    path = d / REVIEW_FILE
+    if not review:
+        path.unlink(missing_ok=True)
+        return
+    tmp = d / "to_review.tmp"
+    tmp.write_text(json.dumps(sorted(review, key=natural_key), indent=1), encoding="utf-8")
+    tmp.replace(path)
 
 
 def natural_key(s: str):
@@ -343,6 +381,7 @@ def delete_item(name: str, item: str):
         (d / sub / f"{item}.png").unlink(missing_ok=True)
     (d / "imgs" / f"{item}.npy").unlink(missing_ok=True)
     labels_path(d, item).unlink(missing_ok=True)
+    mark_review(name, [item], on=False)
 
 
 def delete_dataset(name: str):
