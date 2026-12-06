@@ -17,6 +17,7 @@ Two tasks for 2D datasets:
 import random
 import threading
 import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -239,6 +240,8 @@ class Trainer:
         storage.check_name(cfg["dataset"])
         storage.check_name(cfg["model_name"])
         cfg = dict(cfg, framework=cfg.get("framework") or settings.get()["framework"])
+        if cfg.get("init_model"):
+            cfg["framework"] = init_framework(cfg)
         if cfg["framework"] == "tensorflow" and not tensorflow_installed():
             raise ValueError("TensorFlow is not installed")
         if cfg["framework"] == "nnunet":
@@ -289,8 +292,16 @@ class Trainer:
             items = [i for i in items if storage.labels_path(ds_dir, i["name"]).exists()]
             if not items:
                 raise RuntimeError("No image of this dataset has track labels (a TIFF mask of one page per date)")
-        elif cfg.get("only_annotated", True):
-            items = [i for i in items if i["annotated"]]
+        else:
+            if cfg.get("only_annotated", True):
+                items = [i for i in items if i["annotated"]]
+            if cfg.get("skip_to_review", True):
+                unchecked = [i for i in items if i["to_review"]]
+                items = [i for i in items if not i["to_review"]]
+                if unchecked and not items:
+                    raise RuntimeError(f"The {len(unchecked)} annotated image(s) of this dataset are predictions "
+                                       "still to verify: verify them in Annotation, or uncheck "
+                                       "\"Leave out the masks still to verify\"")
         names = [i["name"] for i in items]
         if not names:
             raise RuntimeError("No annotated image in this dataset")
@@ -371,8 +382,12 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
     tracking = cfg.get("task") == "tracking"
     T = cfg.get("frames", 0)
     # tracking: dates t - 1, t, t + 1 in; presence at t, dx, dy out
-    model = UNet(in_channels=3 if tracking else cfg.get("in_channels", 3), out_channels=3 if tracking else 1,
-                 base=cfg["base"], depth=cfg["depth"]).to(device)
+    n_in = 3 if tracking else cfg.get("in_channels", 3)
+    if cfg.get("init_model"):
+        model = init_torch_model(cfg, n_in, 3 if tracking else 1).to(device)
+    else:
+        model = UNet(in_channels=n_in, out_channels=3 if tracking else 1,
+                     base=cfg["base"], depth=cfg["depth"]).to(device)
     to_t = tracks_to_tensors if tracking else to_tensors
 
     def loss_fn(out, y):
@@ -440,6 +455,56 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
                 count(va, logits, y, loss.item())
         trainer.end_epoch(epoch, tr, va, opt.param_groups[0]["lr"], save)
     return out_path
+
+
+# ---------------- starting from an existing model ----------------
+
+def init_framework(cfg) -> str:
+    """The framework of the model a training starts from (its weights are
+    taken as they are, so the new model is of the same framework), after
+    checking that it suits the dataset."""
+    name = cfg["init_model"]
+    try:
+        path = storage.model_path(name)
+    except FileNotFoundError:
+        raise ValueError(f"No model named {name!r}")
+    if path.suffix == storage.NNUNET:
+        if cfg.get("framework") != "nnunet":
+            raise ValueError(f"{name} is an nnU-Net model (3D): it can only start a training on a 3D dataset")
+        return "nnunet"
+    if cfg.get("framework") == "nnunet":
+        raise ValueError(f"{name} is a 2D U-Net: a 3D dataset can only start from an nnU-Net model")
+    fw = "tensorflow" if path.suffix in (".keras", ".h5") else "pytorch"
+    if fw == "tensorflow" and cfg.get("task") == "tracking":
+        raise ValueError("The U-Net tracking trains with PyTorch only: choose a PyTorch model to start from")
+    return fw
+
+
+def init_torch_model(cfg, n_in: int, n_out: int):
+    """The U-Net of the model cfg["init_model"], with its weights; its size
+    (base filters, depth) replaces the one of the form."""
+    from .inference import _unet_from_state_dict
+    path = storage.model_path(cfg["init_model"])
+    if zipfile.is_zipfile(path) and any(n.endswith("constants.pkl") for n in zipfile.ZipFile(path).namelist()):
+        raise RuntimeError(f"{cfg['init_model']} is a TorchScript model: a training can only start from a U-Net")
+    obj = torch.load(str(path), map_location="cpu", weights_only=True)
+    if not isinstance(obj, dict):
+        raise RuntimeError(f"{cfg['init_model']} is not a U-Net model")
+    tracking = cfg.get("task") == "tracking"
+    if ((obj.get("config") or {}).get("task") == "tracking") != tracking:
+        raise RuntimeError(f"{cfg['init_model']} is " + ("not " if tracking else "") + "a U-Net tracking model, "
+                           "unlike the training asked")
+    try:
+        model = _unet_from_state_dict(obj.get("state_dict", obj))
+    except (KeyError, RuntimeError) as e:
+        raise RuntimeError(f"{cfg['init_model']} is not a U-Net of this application ({e})")
+    c = model.config
+    if c["in_channels"] != n_in or c["out_channels"] != n_out:
+        raise RuntimeError(f"{cfg['init_model']} takes {c['in_channels']} channel(s), the images of this dataset "
+                           f"have {n_in}" if c["in_channels"] != n_in else
+                           f"{cfg['init_model']} gives {c['out_channels']} output(s), this training {n_out}")
+    cfg["base"], cfg["depth"] = c["base"], c["depth"]
+    return model
 
 
 def tensorflow_installed():

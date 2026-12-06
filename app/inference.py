@@ -113,7 +113,7 @@ def model_summary(path: Path):
         meta = obj.get("meta", {}) if isinstance(obj, dict) else {}
         cfg = obj.get("config") if isinstance(obj, dict) else None
     out.update(dataset=meta.get("dataset"), date=meta.get("date"), epoch=meta.get("epoch"),
-               best=meta.get("best"), config=cfg)
+               best=meta.get("best"), config=cfg, init_model=(meta.get("train_config") or {}).get("init_model"))
     return out
 
 

@@ -226,6 +226,7 @@
     if (th) { th.classList.add('sel'); th.scrollIntoView({ block: 'nearest' }); }
     $('#a3-name').textContent = `${it.name} · ${it.shape.join(' × ')}`;
     $('#a3-pos').textContent = `${i + 1} / ${st.items.length}`;
+    renderReview();
     $('#a3-dirty').textContent = '';
     view.empty('Loading…');
     const base = `/api/volumes/${enc(st.ds)}`;
@@ -243,19 +244,52 @@
 
   function updateCount() {
     const a = st.items.filter(i => i.annotated).length;
-    $('#a3-count').textContent = `${a} / ${st.items.length} annotated`;
+    const r = st.items.filter(i => i.to_review).length;
+    $('#a3-count').textContent = `${a} / ${st.items.length} annotated` + (r ? ` · ${r} to verify` : '');
   }
+
+  // ---------- predicted labels to verify ----------
+  function renderReview() {
+    const it = st.items[st.idx];
+    const on = !!(it && it.to_review);
+    $('#a3-review').classList.toggle('hidden', !on);
+    $('#a3-verified').classList.toggle('hidden', !on);
+  }
+
+  async function markVerified() {
+    const it = st.items[st.idx];
+    if (!it || !it.to_review) return;
+    if (st.dirty && !(await save())) return;
+    try {
+      await api(`/api/volumes/${enc(st.ds)}/review/${enc(it.name)}`, { method: 'PUT', json: { to_review: false } });
+    } catch (e) { toast(e.message, true); return; }
+    it.to_review = false;
+    const th = $(`#a3-list .thumb[data-name="${CSS.escape(it.name)}"] .rev`);
+    if (th) th.remove();
+    renderReview();
+    updateCount();
+    const n = st.items.length;
+    for (let k = 1; k < n; k++) {
+      const j = (st.idx + k) % n;
+      if (st.items[j].to_review) { if ($('#a3-only-review').checked) renderList(); go(j); return; }
+    }
+    toast('All the volumes of this dataset are verified');
+    if ($('#a3-only-review').checked) renderList();
+  }
+  $('#a3-verified').addEventListener('click', markVerified);
 
   function renderList() {
     const el = $('#a3-list');
     el.innerHTML = '';
-    const onlyEmpty = $('#a3-only-empty').checked;
+    const onlyEmpty = $('#a3-only-empty').checked, onlyReview = $('#a3-only-review').checked;
     st.items.forEach((it, i) => {
       if (onlyEmpty && it.annotated && i !== st.idx) return;
+      if (onlyReview && !it.to_review && i !== st.idx) return;
       const d = document.createElement('div');
       d.className = 'thumb' + (i === st.idx ? ' sel' : '');
       d.dataset.name = it.name;
-      d.innerHTML = `<img loading="lazy"><span class="dot${it.annotated ? ' on' : ''}"></span><span class="sub"></span><span class="nm"></span>`;
+      d.innerHTML = `<img loading="lazy"><span class="dot${it.annotated ? ' on' : ''}"></span>` +
+        (it.to_review ? '<span class="rev" title="Prediction to verify">?</span>' : '') + '<span class="sub"></span><span class="nm"></span>';
       $('img', d).src = `/api/volumes/${enc(st.ds)}/thumb/${enc(it.name)}?size=128`;
       $('.nm', d).textContent = it.name;
       $('.sub', d).textContent = `${it.labeled_slices}/${it.shape[0]}`;
@@ -266,12 +300,15 @@
     updateCount();
   }
   $('#a3-only-empty').addEventListener('change', renderList);
+  $('#a3-only-review').addEventListener('change', renderList);
 
   function showEmpty(msg) {
     view.empty(msg);
     $('#a3-name').textContent = '';
     $('#a3-pos').textContent = '';
     $('#a3-slice-v').textContent = '';
+    $('#a3-review').classList.add('hidden');
+    $('#a3-verified').classList.add('hidden');
   }
 
   async function openDataset(name) {

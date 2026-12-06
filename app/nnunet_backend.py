@@ -135,6 +135,7 @@ def model_summary(d: Path) -> dict:
         "config": {"configuration": cfg_name, "patch_size": conf.get("patch_size"),
                    "spacing": conf.get("spacing"), "folds": len(checkpoints(d))},
         "classes": class_list(d), "kind": "nnU-Net",
+        "init_model": (meta.get("train_config") or {}).get("init_model"),
     }
 
 
@@ -264,6 +265,30 @@ def _n_proc_da(device: str) -> int:
     return max(1, min(12, cpus - 1)) if device == "cuda" else max(1, min(4, cpus // 3))
 
 
+def _prepare_init(cfg) -> dict:
+    """Starting from an existing nnU-Net model: its plans (network, patch,
+    spacing, intensity normalization) and its weights, copied into the work
+    folder before anything else, since the new model may replace it. Its
+    configuration replaces the one of the form."""
+    src = model_dir(cfg["init_model"])
+    ck = checkpoints(src)
+    if not is_model_dir(src) or not ck:
+        raise RuntimeError(f"{cfg['init_model']} is not an nnU-Net model with a checkpoint")
+    obj = _load_checkpoint(ck[0])
+    conf = read_model_meta(src).get("configuration") or obj.get("init_args", {}).get("configuration")
+    plans = json.loads((src / "plans.json").read_text(encoding="utf-8"))
+    if conf not in plans.get("configurations", {}):
+        raise RuntimeError(f"The plans of {cfg['init_model']} have no configuration {conf!r}")
+    cfg["configuration"] = conf
+    d = WORK / "init"
+    d.mkdir(parents=True, exist_ok=True)
+    import torch
+    # weights only: the worker reads them with torch.load(weights_only=True)
+    torch.save({"network_weights": dict(obj["network_weights"])}, d / "weights.pth")
+    (d / "plans.json").write_text(json.dumps(plans), encoding="utf-8")
+    return {"init_plans": str(d / "plans.json"), "init_weights": str(d / "weights.pth"), "configuration": conf}
+
+
 def train(trainer, cfg):
     """Runs in the Trainer's thread; fills trainer.status like the U-Net
     trainings, plus 'phase' and 'log'."""
@@ -274,6 +299,12 @@ def train(trainer, cfg):
     items = volumes.list_items(cfg["dataset"])
     if cfg.get("only_annotated", True):
         items = [i for i in items if i["annotated"]]
+    if cfg.get("skip_to_review", True):
+        unchecked = [i for i in items if i["to_review"]]
+        items = [i for i in items if not i["to_review"]]
+        if unchecked and not items:
+            raise RuntimeError(f"The {len(unchecked)} annotated volume(s) of this dataset are predictions still to "
+                               "verify: verify them in Annotation 3D, or uncheck \"Leave out the labels still to verify\"")
     if not items:
         raise RuntimeError("No annotated volume in this dataset")
     classes = volumes.read_meta(ds_dir)["classes"]
@@ -283,6 +314,7 @@ def train(trainer, cfg):
     (WORK / "preprocessed").mkdir(parents=True)
     (WORK / "results").mkdir()
     name, cases = _write_raw(cfg, items, ds_dir, classes)
+    init = _prepare_init(cfg) if cfg.get("init_model") else {}
     by_item = {v: k for k, v in cases.items()}
     tr, va = _split([i["name"] for i in items], cfg["val_split"], cfg.get("seed", 0))
     device = pick_device().type
@@ -293,7 +325,7 @@ def train(trainer, cfg):
         "device": device, "threads": settings.get()["threads"], "n_proc": _n_proc_da(device),
         "splits": [{"train": [by_item[n] for n in tr], "val": [by_item[n] for n in va]}],
         "export_dir": str(export_dir), "final_validation": cfg.get("final_validation", True),
-        "parent_pid": os.getpid(),
+        "parent_pid": os.getpid(), **init,
     }
     job_path = WORK / "job.json"
     job_path.write_text(json.dumps(job, indent=2), encoding="utf-8")

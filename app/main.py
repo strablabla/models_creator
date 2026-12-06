@@ -143,6 +143,13 @@ def items(name: str):
     return _guard(storage.list_items, name)
 
 
+@app.put("/api/datasets/{name}/review/{item}")
+def review_item(name: str, item: str, to_review: bool = Body(..., embed=True)):
+    """Annotation: a predicted mask checked (false), or to check again (true)."""
+    _guard(storage.mark_review, name, [item], to_review)
+    return {"ok": True}
+
+
 @app.get("/api/datasets/{name}/image/{item}")
 def get_image(name: str, item: str, size: int | None = None):
     d = _guard(storage.dataset_dir, name)
@@ -233,6 +240,12 @@ def volume_classes(name: str, classes: list = Body(..., embed=True)):
     return _guard(volumes.set_classes, name, classes)
 
 
+@app.put("/api/volumes/{name}/review/{item}")
+def review_volume(name: str, item: str, to_review: bool = Body(..., embed=True)):
+    _guard(volumes.set_review, name, item, to_review)
+    return {"ok": True}
+
+
 @app.get("/api/volumes/{name}/image/{item}")
 def volume_image(name: str, item: str):
     d = _guard(volumes.dataset_dir, name)
@@ -285,6 +298,8 @@ class TrainConfig(BaseModel):
     augment: bool = True
     only_annotated: bool = True
     seed: int = 0
+    skip_to_review: bool = True    # leave out the predicted masks not yet verified
+    init_model: str | None = None  # start from the weights of this model instead of random ones
     task: str = "segmentation"  # 2D: "segmentation" (a mask) or "tracking" (U-Net tracking)
     framework: str | None = None  # default: the one chosen in Settings; "nnunet" for a 3D dataset
     # nnU-Net only
@@ -485,7 +500,7 @@ def session_to_dataset(sid: str, dataset: str = Body(..., embed=True)):
         raise HTTPException(400, f"These images have {n_in} channel(s), those of {dataset!r} {have}")
     (ds / "imgs").mkdir(parents=True, exist_ok=True)
     (ds / "masks").mkdir(exist_ok=True)
-    n = 0
+    added = []
     for p in (d / "imgs").glob("*.png"):
         mask = Image.open(d / "masks" / p.name).convert("L").resize((storage.SIZE, storage.SIZE), Image.NEAREST)
         npy = p.with_suffix(".npy")
@@ -497,8 +512,9 @@ def session_to_dataset(sid: str, dataset: str = Body(..., embed=True)):
             img = Image.open(p).convert("RGB").resize((storage.SIZE, storage.SIZE), Image.BILINEAR)
             img.save(ds / "imgs" / p.name)
         mask.save(ds / "masks" / p.name)
-        n += 1
-    return {"added": n}
+        added.append(p.stem)
+    storage.mark_review(dataset, added)  # predictions: to verify in Annotation before training on them
+    return {"added": len(added)}
 
 
 # ---------------- 3D inference (nnU-Net) ----------------
