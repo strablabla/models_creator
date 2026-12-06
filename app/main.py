@@ -18,8 +18,19 @@ from . import inference, netaccess, nnunet_backend, settings, storage, sysinfo, 
 from .training import pick_device, trainer
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
+class RevalidatedStatic(StaticFiles):
+    """Without Cache-Control, browsers keep the scripts and styles for a while
+    without asking: after an update, the new index.html then runs with the old
+    JavaScript. "no-cache" makes them ask each time (a 304 when unchanged)."""
+
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
 app = FastAPI(title="Models creator")
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.mount("/static", RevalidatedStatic(directory=STATIC), name="static")
 app.add_middleware(netaccess.AccessCheck)  # this computer only, unless Settings > Network says open
 
 NO_CACHE = {"Cache-Control": "no-store"}
