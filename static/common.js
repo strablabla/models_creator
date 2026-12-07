@@ -230,10 +230,12 @@ refreshHeader();
 $('#quit').addEventListener('click', async () => {
   let training = false;
   try { const s = await api('/api/train/status'); training = s.state === 'running' || s.state === 'starting'; } catch (e) {}
-  const msg = training
-    ? 'A training is running. Quit anyway?\nIt stops now; its best model so far is already saved.'
-    : 'Quit Models creator?\nThe server stops; start it again with the Desktop icon.';
-  if (!confirm(msg)) return;
+  const ok = training
+    ? await askConfirm('It stops now; its best model so far is already saved.',
+      { title: 'A training is running. Quit anyway?', ok: 'Quit', danger: true })
+    : await askConfirm('The server stops; start it again with the Desktop icon.',
+      { title: 'Quit Models creator?', ok: 'Quit' });
+  if (!ok) return;
   bus.emit('quit'); // lets the Annotation tab save a modified mask first
   if (window.pendingSave) await window.pendingSave;
   try { await api('/api/shutdown', { method: 'POST' }); } catch (e) {}
@@ -248,3 +250,52 @@ $('#quit').addEventListener('click', async () => {
     document.body.appendChild(d);
   }, 300);
 });
+
+// ---------- dialogs ----------
+// In the style of the page, instead of the browser's confirm() and prompt().
+// ask({title, message, value, ok, cancel, danger}) resolves to the text typed
+// (value given: a text field), true (no field) or null (Cancel, Escape, click
+// outside). Enter confirms.
+function ask({ title = '', message = '', value = null, ok = 'OK', cancel = 'Cancel', danger = false, placeholder = '' } = {}) {
+  return new Promise(resolve => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'ui-dialog';
+    dlg.innerHTML = `<form method="dialog">
+        <div class="ui-dialog-title"></div>
+        <div class="ui-dialog-msg"></div>
+        <input class="ui-dialog-input" type="text" spellcheck="false" autocomplete="off">
+        <div class="ui-dialog-buttons">
+          <button type="button" value="cancel" class="ui-dialog-cancel"></button>
+          <button type="submit" value="ok" class="ui-dialog-ok"></button>
+        </div></form>`;
+    $('.ui-dialog-title', dlg).textContent = title;
+    $('.ui-dialog-title', dlg).classList.toggle('hidden', !title);
+    $('.ui-dialog-msg', dlg).textContent = message;
+    $('.ui-dialog-msg', dlg).classList.toggle('hidden', !message);
+    const input = $('.ui-dialog-input', dlg);
+    input.classList.toggle('hidden', value === null);
+    if (value !== null) { input.value = value; input.placeholder = placeholder; }
+    const okBtn = $('.ui-dialog-ok', dlg);
+    okBtn.textContent = ok;
+    okBtn.classList.add(danger ? 'danger-fill' : 'primary');
+    $('.ui-dialog-cancel', dlg).textContent = cancel;
+    let result = null;
+    const done = r => { result = r; dlg.close(); };
+    $('form', dlg).addEventListener('submit', e => {
+      e.preventDefault();
+      if (value !== null && !input.value.trim()) { input.focus(); return; }
+      done(value !== null ? input.value : true);
+    });
+    $('.ui-dialog-cancel', dlg).addEventListener('click', () => done(null));
+    // a click on the backdrop (outside the box) cancels
+    dlg.addEventListener('mousedown', e => { if (e.target === dlg) done(null); });
+    // keys typed here are not the tabs' shortcuts (Annotation: B, E, 1...)
+    dlg.addEventListener('keydown', e => e.stopPropagation());
+    dlg.addEventListener('close', () => { dlg.remove(); resolve(result); });
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    if (value !== null) { input.focus(); input.select(); } else okBtn.focus();
+  });
+}
+const askConfirm = (message, opts = {}) => ask({ message, ...opts }).then(r => r === true);
+const askText = (message, value = '', opts = {}) => ask({ message, value, ...opts });

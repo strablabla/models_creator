@@ -207,8 +207,9 @@
   });
   $('#inf3d-to-ds').addEventListener('click', async () => {
     if (!st.sid || !st.items.some(i => i.status === 'done')) return toast('No results', true);
-    const name = prompt('Add the volumes and predicted labels to the 3D dataset (existing or new):',
-      VOLUME_SETS[0]?.name || 'predictions3d');
+    const name = await askText('The volumes and their predicted labels go to this 3D dataset (existing or new), ' +
+      'marked "to verify" in Annotation 3D.', VOLUME_SETS[0]?.name || 'predictions3d',
+      { title: 'Add to a 3D dataset', ok: 'Add', placeholder: 'Dataset name' });
     if (!name) return;
     try {
       const r = await api(`/api/inference3d/sessions/${st.sid}/to_dataset`, { method: 'POST', json: { dataset: name.trim() } });

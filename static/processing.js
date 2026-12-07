@@ -368,11 +368,13 @@
     const res = st.res, s = src();
     let dataset = null;
     if (res.kind === 'ch2d') {
-      if (s && s.labels && !confirm(`Replace the track labels of ${s.item} (dataset ${s.dataset}) with these ${res.tracks.length} tracks?`)) return;
+      if (s && s.labels && !(await askConfirm(`${s.item} (dataset ${s.dataset}) already has track labels: these ${res.tracks.length} tracks replace them.`,
+        { title: 'Replace the track labels?', ok: 'Replace', danger: true }))) return;
     } else {
       const same = DATASETS.filter(d => d.channels === (s ? s.frames : 0)).map(d => d.name);
-      dataset = prompt(`The image and its ${res.tracks.length} tracks go to the dataset (existing or new)` +
-        (same.length ? `.\nDatasets with ${s.frames} channels: ${same.join(', ')}` : ''), res.saved_to?.dataset || same[0] || 'tracks');
+      dataset = await askText(`The image and its ${res.tracks.length} tracks go to this dataset (existing or new).` +
+        (same.length ? `\nDatasets with ${s.frames} channels: ${same.join(', ')}` : ''), res.saved_to?.dataset || same[0] || 'tracks',
+        { title: 'Save as track labels', ok: 'Save', placeholder: 'Dataset name' });
       if (!dataset) return;
     }
     try {

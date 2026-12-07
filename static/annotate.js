@@ -325,7 +325,8 @@
   $('#next').addEventListener('click', () => go(st.idx + 1));
   $('#delete-item').addEventListener('click', async () => {
     const it = st.items[st.idx];
-    if (!it || !confirm(`Remove "${it.name}" and its mask from the dataset?`)) return;
+    if (!it || !(await askConfirm(`"${it.name}" and its mask leave the dataset "${st.ds}".`,
+      { title: 'Remove this image?', ok: 'Remove', danger: true }))) return;
     await api(`/api/datasets/${enc(st.ds)}/items/${enc(it.name)}`, { method: 'DELETE' });
     st.dirty = false;
     const i = st.idx;
@@ -534,8 +535,8 @@
       row.addEventListener('click', e => { if (!['INPUT', 'BUTTON'].includes(e.target.tagName)) setActive(k); });
       $('input', row).addEventListener('input', e => { c.color = e.target.value; render(); });
       $('input', row).addEventListener('change', saveClasses);
-      $('.n', row).addEventListener('dblclick', () => {
-        const n = prompt('Class name:', c.name);
+      $('.n', row).addEventListener('dblclick', async () => {
+        const n = await askText('', c.name, { title: 'Rename the class', ok: 'Rename' });
         if (!n || n.trim() === c.name) return;
         c.name = n.trim();
         saveClasses();
@@ -566,7 +567,9 @@
   $('#an-add-class').addEventListener('click', async () => {
     if (!st.ds) return;
     const k = st.classes.length + 1;
-    const n = prompt('Name of the new class:', `Class ${k}`);
+    const n = await askText(st.classes.length === 1
+      ? 'The masks of this dataset then hold one class per pixel; what is drawn so far stays the first class.' : '',
+      `Class ${k}`, { title: 'New class', ok: 'Add' });
     if (!n) return;
     // the mask in hand is saved with the classes it had (one class: 0 / 255)
     if (st.dirty && !(await save())) return;
@@ -579,7 +582,8 @@
 
   async function removeClass(k) {
     const c = st.classes[k - 1];
-    if (!confirm(`Remove the class "${c.name}"? Its pixels become background in every mask of this dataset, and the classes after it move down by one.`)) return;
+    if (!(await askConfirm(`Its pixels become background in every mask of "${st.ds}", and the classes after it move down by one.`,
+      { title: `Remove the class "${c.name}"?`, ok: 'Remove', danger: true }))) return;
     if (st.dirty && !(await save())) return;
     try {
       st.classes = await api(`/api/datasets/${enc(st.ds)}/classes/remove`, { method: 'POST', json: { index: k } });

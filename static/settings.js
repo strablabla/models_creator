@@ -94,8 +94,8 @@ let SETTINGS = null;
   $$('#set-device button').forEach(b => b.addEventListener('click', () => save({ device: b.dataset.v })));
   $$('#set-network button').forEach(b => b.addEventListener('click', async () => {
     if (b.dataset.v === SETTINGS.network) return;
-    if (b.dataset.v === 'open' && !confirm('Open the application to the other computers of the network?\n\n' +
-        'There is no password: anyone who reaches it can change or delete the data.')) return;
+    if (b.dataset.v === 'open' && !(await askConfirm('There is no password: anyone who reaches it can change or delete the data.',
+        { title: 'Open the application to the other computers of the network?', ok: 'Open to the network', danger: true }))) return;
     await save({ network: b.dataset.v });
     loadNetwork();
   }));

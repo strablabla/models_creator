@@ -84,9 +84,11 @@
 
   setupDrop($('#img-drop'), files => run(files, true));
   $('#img-pick').addEventListener('change', e => { run(filesFromInput(e.target), true); e.target.value = ''; });
-  $('#inf-model').addEventListener('change', () => {
+  $('#inf-model').addEventListener('change', async () => {
     applyMode();
-    if (!is3dModel($('#inf-model').value) && st.files.length && confirm('Run the images again with this model?')) run([...st.files], false);
+    if (!is3dModel($('#inf-model').value) && st.files.length &&
+        await askConfirm(`${st.files.length} image(s) are shown with the previous model.`,
+          { title: 'Run the images again with this model?', ok: 'Run again', cancel: 'Not now' })) run([...st.files], false);
   });
   $('#inf-threshold').addEventListener('change', () => { if (st.files.length) run([...st.files], false); });
 
@@ -234,8 +236,9 @@
   });
   $('#inf-to-ds').addEventListener('click', async () => {
     if (!st.sid || !st.results.length) return toast('No results', true);
-    const name = prompt('Add the images and predicted masks to the dataset (existing or new):',
-      DATASETS[0]?.name || 'predictions');
+    const name = await askText('The images and their predicted masks go to this dataset (existing or new), ' +
+      'marked "to verify" in Annotation.', DATASETS[0]?.name || 'predictions',
+      { title: 'Add to a dataset', ok: 'Add', placeholder: 'Dataset name' });
     if (!name) return;
     try {
       const r = await api(`/api/inference/sessions/${st.sid}/to_dataset`, { method: 'POST', json: { dataset: name.trim() } });
