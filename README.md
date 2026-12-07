@@ -76,6 +76,14 @@ from whom and when, and `timelapse.gif` the sequence to look at.
 with `confluence` in place of the minutes, it runs until the cells cover 85 % of the field.
 `data_examples/levures_confluence/` is the same culture until then: 99 images, 9 h 48 min,
 the three microcolonies growing, merging and filling the field (193 cells and 141 buds).
+`data_examples/bacteries_timelapse/` is the same for rod-shaped bacteria (E. coli on an
+agarose pad with LB, 37 °C) in phase contrast: 49 images, one every 3 min, from 3 cells
+until confluence at 2 h 24 min (477 cells). The rods grow in length, doubling in about
+20 min, and divide in the middle once they have added about 2 µm (the "adder"), with a
+septum pinching them before; they push each other and form domains of aligned cells. In
+the masks a line of background parts two cells that touch. `ids/`, `lineage.csv` and
+`timelapse.gif` as for the yeast; `data_examples/make_bacteries_timelapse.py [folder]
+[seed] [minutes|confluence] [every]` makes others.
 
 *Several classes*: masks holding several values give a dataset of several classes, the
 masks then holding the class of each pixel. Values 1 to 20 are taken as class numbers
