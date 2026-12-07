@@ -51,7 +51,8 @@ every non-black pixel of a mask counts as object. `data_examples/` holds a folde
 kind to try it. `data_examples/vers_celegans/` is another one: 10 synthetic brightfield
 images of C. elegans worms (adults and larvae, crossing at times) among eggs and dust, which
 are not in the masks; `data_examples/make_vers_celegans.py [count] [folder] [seed]` makes
-more of them.
+more of them. `data_examples/vers_celegans_3/` holds 3 other ones, for a quick try
+(`make_vers_celegans.py 3 data_examples/vers_celegans_3 7`).
 
 *Several classes*: masks holding several values give a dataset of several classes, the
 masks then holding the class of each pixel. Values 1 to 20 are taken as class numbers
