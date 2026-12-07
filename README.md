@@ -57,6 +57,25 @@ more of them. `data_examples/vers_celegans_3/` holds 3 other ones, for a quick t
 `vers_celegans` (`make_vers_celegans.py 12 data_examples/celegans_test_12imgs 12`);
 `data_examples/celegans_test_12imgs_classes/` has the same 12 images with the 3 classes
 of `vers_celegans_classes` (the same command, followed by `classes`).
+`data_examples/levures/` holds 10 synthetic brightfield images of budding yeast (15 to 60
+cells each, alone or in clumps, many with a bud; dark rim, bright halo, vacuoles) among
+debris and air bubbles, which are not in the masks; `data_examples/make_levures.py [count]
+[folder] [seed] [classes]` makes more of them. `data_examples/levures_test_12imgs/` holds 12
+others to test a model trained on `levures` (`make_levures.py 12
+data_examples/levures_test_12imgs 12`), and `data_examples/levures_classes/` the same 10
+images as `levures` with 2 classes, 1 = cell and 2 = bud (`make_levures.py 10
+data_examples/levures_classes 2026 classes`).
+`data_examples/levures_timelapse/` is a timelapse of yeast growing on glucose: 21 images,
+one every 6 min for 2 hours, from 3 cells to 6 cells and 3 buds. The cells follow a model of
+the budding cycle in rich medium at 30 °C (doubling in about 90 min, G1 ended by size,
+about 75 min budded, axial budding of haploid cells, cells pushed by their neighbours as
+they grow). `masks/` holds the cells and buds (0 / 255), `ids/` the number of each cell as
+16-bit images (a bud has the number of the daughter it becomes), `lineage.csv` who comes
+from whom and when, and `timelapse.gif` the sequence to look at.
+`data_examples/make_levures_timelapse.py [folder] [seed] [minutes] [every]` makes others;
+with `confluence` in place of the minutes, it runs until the cells cover 85 % of the field.
+`data_examples/levures_confluence/` is the same culture until then: 99 images, 9 h 48 min,
+the three microcolonies growing, merging and filling the field (193 cells and 141 buds).
 
 *Several classes*: masks holding several values give a dataset of several classes, the
 masks then holding the class of each pixel. Values 1 to 20 are taken as class numbers
