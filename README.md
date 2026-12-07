@@ -46,7 +46,10 @@ then open http://127.0.0.1:8765.
 name (`img1.png` ↔ `img1.png`, `img1_mask.png`, `img1_label.png`…). A folder that holds only
 images is accepted too: each image gets a black mask. Images are resized to 512×512, and
 every non-black pixel of a mask counts as object. `data_examples/` holds a folder of each
-kind to try it.
+kind to try it. `data_examples/vers_celegans/` is another one: 10 synthetic brightfield
+images of C. elegans worms (adults and larvae, crossing at times) among eggs and dust, which
+are not in the masks; `data_examples/make_vers_celegans.py [count] [folder] [seed]` makes
+more of them.
 
 *Images of N channels*: a TIFF of 2, 4, 9… channels (not RGB) keeps its channels, and the
 U-Net trained on it takes N channels in. Every axis besides Y and X counts as channels: the
