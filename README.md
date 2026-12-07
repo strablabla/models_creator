@@ -54,7 +54,9 @@ are not in the masks; `data_examples/make_vers_celegans.py [count] [folder] [see
 more of them. `data_examples/vers_celegans_3/` holds 3 other ones, for a quick try
 (`make_vers_celegans.py 3 data_examples/vers_celegans_3 7`), and
 `data_examples/celegans_test_12imgs/` 12 others, e.g. to test a model trained on
-`vers_celegans` (`make_vers_celegans.py 12 data_examples/celegans_test_12imgs 12`).
+`vers_celegans` (`make_vers_celegans.py 12 data_examples/celegans_test_12imgs 12`);
+`data_examples/celegans_test_12imgs_classes/` has the same 12 images with the 3 classes
+of `vers_celegans_classes` (the same command, followed by `classes`).
 
 *Several classes*: masks holding several values give a dataset of several classes, the
 masks then holding the class of each pixel. Values 1 to 20 are taken as class numbers
