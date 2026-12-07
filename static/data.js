@@ -14,10 +14,18 @@ function classify(files) {
   return { imgs, masks };
 }
 
+// the dropped folder's name; for a folder named imgs (or images...) the
+// common start of the image names (worm_01, worm_02... -> worm), else the date
 function guessName(files) {
   const first = files.find(f => f.path.includes('/'));
-  let name = first ? first.path.split('/')[0] : 'dataset_' + new Date().toISOString().slice(0, 10);
-  if (IMG_DIRS.includes(name.toLowerCase()) || MASK_DIRS.includes(name.toLowerCase())) name = 'dataset_' + new Date().toISOString().slice(0, 10);
+  let name = first ? first.path.split('/')[0] : '';
+  if (!name || IMG_DIRS.includes(name.toLowerCase()) || MASK_DIRS.includes(name.toLowerCase())) {
+    const stems = files.filter(f => IMAGE_RE.test(f.path)).map(f => f.path.split('/').pop().replace(/\.[^.]+$/, ''));
+    let pre = stems[0] || '';
+    for (const s of stems) while (pre && !s.startsWith(pre)) pre = pre.slice(0, -1);
+    pre = pre.replace(/[\d_\-. ]+$/, '');
+    name = pre.length >= 2 ? pre : 'dataset_' + new Date().toISOString().slice(0, 10);
+  }
   return name.replace(/[\/\\:*?"<>|]/g, '_');
 }
 
@@ -63,15 +71,21 @@ async function uploadVolumes(name, entries, progressEl) {
 
 async function importFolder(files) {
   if (dataMode === '2d' && looksLike3d(files) &&
-      confirm('This folder holds sub-folders of slices in imgs/: they look like 3D volumes.\nImport them as 3D volumes (nnU-Net)?')) {
+      await askConfirm('This folder holds sub-folders of slices in imgs/: they look like 3D volumes.',
+        { title: 'Import as 3D volumes (nnU-Net)?', ok: 'Import in 3D', cancel: 'Keep 2D' })) {
     setDataMode('3d');
   }
   if (dataMode === '3d') return importVolumes(files);
   const { imgs, masks } = classify(files);
   if (!imgs.length) { toast('No image found in what was dropped', true); return; }
-  let name = prompt(`${imgs.length} image(s), ${masks.length} mask(s).\nDataset name:`, guessName(files));
-  if (!name) return;
+  const what = masks.length
+    ? `${imgs.length} image(s), ${masks.length} mask(s).`
+    : `${imgs.length} image(s), no mask: the dataset will hold these images (imgs/) and blank masks (masks/), to draw in Annotation.`;
+  let name = await askText(what, guessName(files), { title: 'New 2D dataset', ok: 'Import', placeholder: 'Dataset name' });
+  if (!name || !name.trim()) return;
   name = name.trim().replace(/[\/\\:*?"<>|]/g, '_');
+  if (DATASETS.some(d => d.name === name) && !(await askConfirm(`The images are added to it.`,
+    { title: `"${name}" exists: add these images to it?`, ok: 'Add' }))) return;
   const prog = $('#import-progress');
   try {
     const r = await uploadToDataset(name, imgs, masks, prog);
@@ -93,10 +107,12 @@ async function importVolumes(files, into = null) {
   let name = into;
   if (!name) {
     const ni = entries.filter(e => e.kind === 'img').length, nm = entries.length - ni;
-    name = prompt(`${ni} image file(s), ${nm} label file(s).\nName of the 3D dataset:`, guessName(files));
+    name = await askText(`${ni} image file(s), ${nm} label file(s).`, guessName(files),
+      { title: 'New 3D dataset', ok: 'Import', placeholder: 'Dataset name' });
     if (!name) return null;
     name = name.trim().replace(/[\/\\:*?"<>|]/g, '_');
-    if (VOLUME_SETS.some(d => d.name === name) && !confirm(`"${name}" exists: add these volumes to it?`)) return null;
+    if (VOLUME_SETS.some(d => d.name === name) && !(await askConfirm('The volumes are added to it.',
+      { title: `"${name}" exists: add these volumes to it?`, ok: 'Add' }))) return null;
   }
   const prog = $('#import-progress');
   try {
@@ -124,7 +140,8 @@ function setDataMode(m) {
 $$('#data-mode button').forEach(b => b.addEventListener('click', () => setDataMode(b.dataset.mode)));
 try { setDataMode(localStorage.getItem('dataMode') === '3d' ? '3d' : '2d'); } catch (e) { setDataMode('2d'); }
 
-setupDrop($('#data-drop'), importFolder);
+// a folder dropped anywhere in the tab, not only on the frame
+setupDrop($('#tab-data'), importFolder, $('#data-drop'));
 $('#data-pick').addEventListener('change', e => { importFolder(filesFromInput(e.target)); e.target.value = ''; });
 $('#data-pick-files').addEventListener('change', e => { importVolumes(filesFromInput(e.target)); e.target.value = ''; });
 
@@ -167,14 +184,15 @@ function datasetCard(d, is3d) {
     }
     if (a === 'train') { showTab('train'); bus.emit('train-dataset', (is3d ? '3d:' : '2d:') + d.name); }
     if (a === 'rename') {
-      const n = prompt('New name:', d.name);
+      const n = await askText('', d.name, { title: `Rename "${d.name}"`, ok: 'Rename' });
       if (!n || n === d.name) return;
       try { await api(`${base}/rename`, { method: 'POST', json: { new_name: n.trim() } }); refreshDatasets(); }
       catch (err) { toast(err.message, true); }
     }
     if (a === 'del') {
       const what = is3d ? `${d.count} volumes and their labels` : `${d.count} images and their masks`;
-      if (!confirm(`Permanently delete "${d.name}" (${what})?`)) return;
+      if (!(await askConfirm(`Its ${what} are deleted from the disk. This cannot be undone.`,
+        { title: `Delete "${d.name}"?`, ok: 'Delete', danger: true }))) return;
       await api(base, { method: 'DELETE' });
       refreshDatasets();
     }

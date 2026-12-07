@@ -302,3 +302,20 @@ a { color: var(--accent); }
 
 .cls-shares { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--muted); }
 .cls-shares i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 3px; vertical-align: -1px; }
+
+/* dialogs (common.js ask) */
+.ui-dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--panel); color: var(--text);
+  width: min(460px, calc(100vw - 32px)); box-shadow: 0 18px 50px rgba(0, 0, 0, .45); }
+.ui-dialog::backdrop { background: rgba(8, 10, 14, .55); backdrop-filter: blur(2px); }
+.ui-dialog[open] { animation: ui-dialog-in .14s ease-out; }
+@keyframes ui-dialog-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+.ui-dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px 20px 16px; margin: 0; }
+.ui-dialog-title { font-size: 16px; font-weight: 600; }
+.ui-dialog-msg { white-space: pre-line; color: var(--muted); line-height: 1.5; }
+.ui-dialog-title.hidden + .ui-dialog-msg { color: var(--text); }
+.ui-dialog-input { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); font: inherit; }
+.ui-dialog-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.ui-dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.ui-dialog-buttons button { min-width: 84px; padding: 6px 14px; }
+button.danger-fill { background: var(--danger); border-color: var(--danger); color: #fff; }

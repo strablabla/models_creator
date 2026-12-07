@@ -60,8 +60,8 @@
       row.addEventListener('click', e => { if (e.target.tagName !== 'INPUT') setActive(k); });
       $('input', row).addEventListener('input', e => { c.color = e.target.value; view.setClasses(st.classes); if (v3) v3.setClasses(st.classes); });
       $('input', row).addEventListener('change', saveClasses);
-      $('.n', row).addEventListener('dblclick', () => {
-        const n = prompt('Class name:', c.name);
+      $('.n', row).addEventListener('dblclick', async () => {
+        const n = await askText('', c.name, { title: 'Rename the class', ok: 'Rename' });
         if (!n || n.trim() === c.name) return;
         c.name = n.trim();
         saveClasses();
@@ -86,10 +86,10 @@
     renderClasses();
   }
 
-  $('#a3-add-class').addEventListener('click', () => {
+  $('#a3-add-class').addEventListener('click', async () => {
     if (!st.ds) return;
     const k = st.classes.length + 1;
-    const n = prompt('Name of the new class:', `Class ${k}`);
+    const n = await askText('', `Class ${k}`, { title: 'New class', ok: 'Add' });
     if (!n) return;
     const palette = ['#ff2d55', '#00e0ff', '#ffd23f', '#3ccf91', '#b36bff', '#ff8a00', '#4c8dff', '#ff5cf0', '#a8e10c', '#00b3a4', '#ff6b6b', '#c9a227'];
     st.classes.push({ name: n.trim(), color: palette[(k - 1) % palette.length] });
@@ -142,7 +142,8 @@
 
   $('#a3-delete-item').addEventListener('click', async () => {
     const it = st.items[st.idx];
-    if (!it || !confirm(`Remove the volume "${it.name}" and its labels from the dataset?`)) return;
+    if (!it || !(await askConfirm(`"${it.name}" and its labels leave the 3D dataset "${st.ds}".`,
+      { title: 'Remove this volume?', ok: 'Remove', danger: true }))) return;
     await api(`/api/volumes/${enc(st.ds)}/items/${enc(it.name)}`, { method: 'DELETE' });
     st.dirty = false;
     const i = st.idx;

@@ -302,7 +302,8 @@
     $('#tr-msg').textContent = '';
     if (!cfg.dataset) { $('#tr-msg').textContent = 'Choose a dataset.'; return; }
     const existing = MODELS.some(m => m.name === cfg.model_name);
-    if (existing && !confirm(`The model "${cfg.model_name}" already exists. Replace it?`)) return;
+    if (existing && !(await askConfirm('The training saves its best model under this name, in place of the one there.',
+      { title: `The model "${cfg.model_name}" exists. Replace it?`, ok: 'Replace', danger: true }))) return;
     try {
       await api('/api/train', { method: 'POST', json: cfg });
       poll();
@@ -392,7 +393,8 @@
       c.addEventListener('click', async e => {
         const a = e.target.dataset.a;
         if (a === 'test') { showTab('infer'); bus.emit('use-model', m.name); }
-        if (a === 'del' && confirm(`Delete the model "${m.name}"?`)) {
+        if (a === 'del' && await askConfirm('Its file is deleted from the disk. This cannot be undone.',
+          { title: `Delete the model "${m.name}"?`, ok: 'Delete', danger: true })) {
           await api(`/api/models/${enc(m.name)}`, { method: 'DELETE' });
           refreshModels();
         }

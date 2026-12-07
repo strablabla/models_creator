@@ -44,7 +44,9 @@ then open http://127.0.0.1:8765.
 
 *2D*: drop a folder containing `imgs/` and `masks/`. Masks are matched to images by
 name (`img1.png` ↔ `img1.png`, `img1_mask.png`, `img1_label.png`…). A folder that holds only
-images is accepted too: each image gets a black mask. Images are resized to 512×512, and
+images is accepted too (an `imgs/` folder alone, for instance): the dataset, under the name
+asked, holds the images and a black mask for each, to draw in Annotation. A folder can be
+dropped anywhere in the Data tab. Images are resized to 512×512, and
 every non-black pixel of a mask counts as object. `data_examples/` holds a folder of each
 kind to try it. `data_examples/vers_celegans/` is another one: 10 synthetic brightfield
 images of C. elegans worms (adults and larvae, crossing at times) among eggs and dust, which
