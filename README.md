@@ -52,7 +52,9 @@ kind to try it. `data_examples/vers_celegans/` is another one: 10 synthetic brig
 images of C. elegans worms (adults and larvae, crossing at times) among eggs and dust, which
 are not in the masks; `data_examples/make_vers_celegans.py [count] [folder] [seed]` makes
 more of them. `data_examples/vers_celegans_3/` holds 3 other ones, for a quick try
-(`make_vers_celegans.py 3 data_examples/vers_celegans_3 7`).
+(`make_vers_celegans.py 3 data_examples/vers_celegans_3 7`), and
+`data_examples/celegans_test_12imgs/` 12 others, e.g. to test a model trained on
+`vers_celegans` (`make_vers_celegans.py 12 data_examples/celegans_test_12imgs 12`).
 
 *Several classes*: masks holding several values give a dataset of several classes, the
 masks then holding the class of each pixel. Values 1 to 20 are taken as class numbers
