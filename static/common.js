@@ -53,12 +53,14 @@ $$('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.data
 
 // ---------- drop zones ----------
 // Calls onFiles([{file, path}]) with every file of the dropped files/folders.
-function setupDrop(el, onFiles) {
-  el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('over'); });
-  el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) el.classList.remove('over'); });
+// hl: the element lit while something is dragged over el (el itself by default)
+function setupDrop(el, onFiles, hl = el) {
+  el.addEventListener('dragover', e => { e.preventDefault(); hl.classList.add('over'); });
+  el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) hl.classList.remove('over'); });
   el.addEventListener('drop', async e => {
     e.preventDefault();
-    el.classList.remove('over');
+    e.stopPropagation();
+    hl.classList.remove('over');
     const entries = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
     let files;
     if (entries.length) {
@@ -70,6 +72,11 @@ function setupDrop(el, onFiles) {
     onFiles(files);
   });
 }
+
+// a file dropped beside the drop zones would make the browser open it in place
+// of the application
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => e.preventDefault());
 
 async function walkEntry(entry, prefix, out) {
   const path = prefix + entry.name;

@@ -64,7 +64,9 @@ def _png(path: Path, size: int | None = None):
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return (STATIC / "index.html").read_text(encoding="utf-8")
+    # revalidated like the scripts: an old page kept by the browser with the new
+    # scripts misses the elements they look for (Annotation then stays empty)
+    return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/info")

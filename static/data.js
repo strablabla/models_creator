@@ -14,10 +14,18 @@ function classify(files) {
   return { imgs, masks };
 }
 
+// the dropped folder's name; for a folder named imgs (or images...) the
+// common start of the image names (worm_01, worm_02... -> worm), else the date
 function guessName(files) {
   const first = files.find(f => f.path.includes('/'));
-  let name = first ? first.path.split('/')[0] : 'dataset_' + new Date().toISOString().slice(0, 10);
-  if (IMG_DIRS.includes(name.toLowerCase()) || MASK_DIRS.includes(name.toLowerCase())) name = 'dataset_' + new Date().toISOString().slice(0, 10);
+  let name = first ? first.path.split('/')[0] : '';
+  if (!name || IMG_DIRS.includes(name.toLowerCase()) || MASK_DIRS.includes(name.toLowerCase())) {
+    const stems = files.filter(f => IMAGE_RE.test(f.path)).map(f => f.path.split('/').pop().replace(/\.[^.]+$/, ''));
+    let pre = stems[0] || '';
+    for (const s of stems) while (pre && !s.startsWith(pre)) pre = pre.slice(0, -1);
+    pre = pre.replace(/[\d_\-. ]+$/, '');
+    name = pre.length >= 2 ? pre : 'dataset_' + new Date().toISOString().slice(0, 10);
+  }
   return name.replace(/[\/\\:*?"<>|]/g, '_');
 }
 
@@ -69,9 +77,13 @@ async function importFolder(files) {
   if (dataMode === '3d') return importVolumes(files);
   const { imgs, masks } = classify(files);
   if (!imgs.length) { toast('No image found in what was dropped', true); return; }
-  let name = prompt(`${imgs.length} image(s), ${masks.length} mask(s).\nDataset name:`, guessName(files));
-  if (!name) return;
+  const what = masks.length
+    ? `${imgs.length} image(s), ${masks.length} mask(s).`
+    : `${imgs.length} image(s), no mask: the dataset will hold these images (imgs/) and blank masks (masks/), to draw in Annotation.`;
+  let name = prompt(`${what}\nDataset name:`, guessName(files));
+  if (!name || !name.trim()) return;
   name = name.trim().replace(/[\/\\:*?"<>|]/g, '_');
+  if (DATASETS.some(d => d.name === name) && !confirm(`"${name}" exists: add these images to it?`)) return;
   const prog = $('#import-progress');
   try {
     const r = await uploadToDataset(name, imgs, masks, prog);
@@ -124,7 +136,8 @@ function setDataMode(m) {
 $$('#data-mode button').forEach(b => b.addEventListener('click', () => setDataMode(b.dataset.mode)));
 try { setDataMode(localStorage.getItem('dataMode') === '3d' ? '3d' : '2d'); } catch (e) { setDataMode('2d'); }
 
-setupDrop($('#data-drop'), importFolder);
+// a folder dropped anywhere in the tab, not only on the frame
+setupDrop($('#tab-data'), importFolder, $('#data-drop'));
 $('#data-pick').addEventListener('change', e => { importFolder(filesFromInput(e.target)); e.target.value = ''; });
 $('#data-pick-files').addEventListener('change', e => { importVolumes(filesFromInput(e.target)); e.target.value = ''; });
 

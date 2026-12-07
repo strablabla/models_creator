@@ -499,6 +499,10 @@
       d.addEventListener('click', () => go(i));
       el.appendChild(d);
     });
+    if (!el.children.length && st.items.length) {  // a filter hides every image: say which
+      const why = onlyReview ? 'No mask to verify in this dataset' : 'Every image of this dataset is annotated';
+      el.innerHTML = `<div class="muted small" style="grid-column: 1 / -1; padding: 8px 2px">${why}: uncheck "${onlyReview ? 'to verify' : 'not annotated'}" above to see the ${st.items.length} images.</div>`;
+    }
     updateCount();
   }
   $('#an-only-empty').addEventListener('change', renderList);
