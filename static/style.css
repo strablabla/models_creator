@@ -299,3 +299,6 @@ a { color: var(--accent); }
 .tk-table tr.sel td { background: var(--panel2); }
 .tk-table tbody tr { cursor: pointer; }
 .tk-table .sw2 { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+
+.cls-shares { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--muted); }
+.cls-shares i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 3px; vertical-align: -1px; }

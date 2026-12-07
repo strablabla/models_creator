@@ -7,10 +7,16 @@ crossing each other or leaving the image, on a light background with uneven
 lighting and noise. Eggs (small dark ovals) and specks of dust are scattered
 around: they are not in the mask, the network has to tell them apart.
 
-    uv run data_examples/make_vers_celegans.py [count] [folder] [seed]
+    uv run data_examples/make_vers_celegans.py [count] [folder] [seed] [classes]
 
 imgs/worm_NN.png: 512 x 512, 8-bit gray.
 masks/worm_NN_mask.png: 0 / 255, the worms.
+
+With "classes" the masks hold 3 classes instead: 1 = adult, 2 = larva,
+3 = egg (0 = background; the dust is still background). data_examples/
+vers_celegans_classes is made with
+    10 data_examples/vers_celegans_classes 2026 classes
+(the same images as vers_celegans).
 """
 import sys
 from pathlib import Path
@@ -50,6 +56,9 @@ def centerline(rng, length):
     return pts
 
 
+ADULT, LARVA, EGG = 1, 2, 3
+
+
 def worm(rng, img, mask):
     adult = rng.random() < 0.7
     length = rng.uniform(260, 380) if adult else rng.uniform(110, 190)
@@ -72,7 +81,7 @@ def worm(rng, img, mask):
     body = u < 1
     if not body.any():
         return
-    mask |= body
+    mask[body] = ADULT if adult else LARVA
     uu = np.where(body, u, 1)
     gut = smooth_noise(rng, (S, S), 3)
     # darker body, darker still at the edge (the cuticle), gut granules inside
@@ -81,7 +90,7 @@ def worm(rng, img, mask):
     img[body] = img[body] * (1 - np.clip(dark[body], 0, 0.9))
 
 
-def egg(rng, img):
+def egg(rng, img, mask):
     x, y = rng.uniform(10, S - 10, 2)
     a, b = rng.uniform(13, 17), rng.uniform(8, 10)
     t = rng.uniform(0, np.pi)
@@ -90,6 +99,7 @@ def egg(rng, img):
     q = ((dx * np.cos(t) + dy * np.sin(t)) / a) ** 2 + ((-dx * np.sin(t) + dy * np.cos(t)) / b) ** 2
     e = q < 1
     img[e] *= 1 - (0.3 + 0.25 * q[e] ** 3)
+    mask[e] = EGG
 
 
 def speck(rng, img):
@@ -107,30 +117,34 @@ def make(rng):
     light = 1 - 0.35 * ((xx - cx) ** 2 + (yy - cy) ** 2) + rng.normal(0, 0.05) * (xx - 0.5)
     img = (rng.uniform(170, 215) * light).astype(np.float32)
     img *= 0.95 + 0.1 * smooth_noise(rng, (S, S), 64)          # the agar, uneven
-    mask = np.zeros((S, S), bool)
+    mask = np.zeros((S, S), np.uint8)
     for _ in range(rng.integers(2, 6)):
         worm(rng, img, mask)
+    worms = mask > 0
     for _ in range(rng.integers(0, 9)):
-        egg(rng, img)
+        egg(rng, img, mask)
     for _ in range(rng.integers(3, 15)):
         speck(rng, img)
     img = np.asarray(Image.fromarray(img.clip(0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.0)),
                      np.float32)
     img += rng.normal(0, 4, img.shape)
-    return img.clip(0, 255).astype(np.uint8), mask
+    # the worms: their whole bodies, also under an egg lying on them
+    return img.clip(0, 255).astype(np.uint8), mask, worms
 
 
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 10
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else OUT
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 2026
+    classes = len(sys.argv) > 4 and sys.argv[4] == "classes"
     rng = np.random.default_rng(seed)
     (out / "imgs").mkdir(parents=True, exist_ok=True)
     (out / "masks").mkdir(parents=True, exist_ok=True)
     for k in range(1, count + 1):
-        img, mask = make(rng)
+        img, mask, worms = make(rng)
         Image.fromarray(img, "L").save(out / "imgs" / f"worm_{k:02d}.png")
-        Image.fromarray(mask.astype(np.uint8) * 255, "L").save(out / "masks" / f"worm_{k:02d}_mask.png")
+        m = mask if classes else worms.astype(np.uint8) * 255
+        Image.fromarray(m, "L").save(out / "masks" / f"worm_{k:02d}_mask.png")
     print(f"{count} images in {out}")
 
 

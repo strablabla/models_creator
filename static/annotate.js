@@ -1,5 +1,6 @@
 // Annotation tab: image + mask overlay, brush / eraser / polygon / rectangle / fill,
-// undo-redo, zoom and pan. The mask is a Uint8Array of 512x512 values 0/1.
+// undo-redo, zoom and pan. The mask is a Uint8Array of 512x512 classes: 0 is the
+// background, 1..N the classes of the dataset (one class: 0/1, saved as 0/255).
 (() => {
   const S = 512;
   const stage = $('#stage'), box = $('#canvases');
@@ -10,7 +11,7 @@
   const st = {
     ds: null, items: [], idx: -1, loadToken: 0,
     mask: new Uint8Array(S * S), undo: [], redo: [], dirty: false,
-    tool: 'brush', size: 20, color: [255, 45, 85],
+    tool: 'brush', size: 20, classes: [{ name: 'Object', color: '#ff2d55' }], active: 1,
     view: { scale: 1, tx: 0, ty: 0 },
     drawing: false, last: null, poly: [], rect: null, panning: null, spaceDown: false, mouse: null,
   };
@@ -23,15 +24,17 @@
     requestAnimationFrame(() => {
       renderQueued = false;
       const id = maskX.createImageData(S, S), d = id.data, m = st.mask;
-      const [r, g, b] = st.color;
+      const cols = [[0, 0, 0], ...st.classes.map(c => hexToRgb(c.color))];
       const outline = $('#mask-outline').checked;
       for (let i = 0; i < S * S; i++) {
-        if (!m[i]) continue;
+        const v = m[i];
+        if (!v) continue;
         if (outline) {
           const x = i % S, y = (i / S) | 0;
-          const inner = x > 0 && x < S - 1 && y > 0 && y < S - 1 && m[i - 1] && m[i + 1] && m[i - S] && m[i + S];
+          const inner = x > 0 && x < S - 1 && y > 0 && y < S - 1 && m[i - 1] === v && m[i + 1] === v && m[i - S] === v && m[i + S] === v;
           if (inner) continue;
         }
+        const [r, g, b] = cols[v] || [255, 255, 255];
         const k = i * 4;
         d[k] = r; d[k + 1] = g; d[k + 2] = b; d[k + 3] = 255;
       }
@@ -115,8 +118,16 @@
   }
   function changed() { st.dirty = true; $('#an-dirty').textContent = '● modified'; render(); }
 
+  // "keep other classes": painting changes only the background (and the pixels
+  // of its class), erasing only the pixels of the class picked
+  const protect = () => st.classes.length > 1 && $('#an-protect').checked;
+  function put(i, v) {
+    const m = st.mask;
+    if (!protect() || (v ? m[i] === 0 || m[i] === v : m[i] === st.active)) m[i] = v;
+  }
+
   function stamp(cx, cy, v) {
-    const r = st.size / 2, m = st.mask;
+    const r = st.size / 2, m = st.mask, keep = protect();
     const r2 = r * r;
     const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(S - 1, Math.ceil(cy + r));
     for (let y = y0; y <= y1; y++) {
@@ -125,11 +136,12 @@
       if (h < 0) continue;
       const w = Math.sqrt(h);
       const x0 = Math.max(0, Math.ceil(cx - w - 0.5)), x1 = Math.min(S - 1, Math.floor(cx + w - 0.5));
-      m.fill(v, y * S + x0, y * S + x1 + 1);
+      if (keep) for (let i = y * S + x0; i <= y * S + x1; i++) put(i, v);
+      else m.fill(v, y * S + x0, y * S + x1 + 1);
     }
     if (st.size <= 1.5) {
       const x = Math.floor(cx), y = Math.floor(cy);
-      if (x >= 0 && y >= 0 && x < S && y < S) m[y * S + x] = v;
+      if (x >= 0 && y >= 0 && x < S && y < S) put(y * S + x, v);
     }
   }
 
@@ -148,15 +160,15 @@
     x.beginPath();
     drawPath(x);
     x.fill();
-    const d = x.getImageData(0, 0, S, S).data, m = st.mask;
-    for (let i = 0; i < S * S; i++) if (d[i * 4 + 3] > 127) m[i] = v;
+    const d = x.getImageData(0, 0, S, S).data;
+    for (let i = 0; i < S * S; i++) if (d[i * 4 + 3] > 127) put(i, v);
   }
 
   function closePolygon(erase) {
     if (st.poly.length >= 3) {
       pushUndo();
       const pts = st.poly;
-      fillPath(x => pts.forEach((p, i) => (i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1]))), erase ? 0 : 1);
+      fillPath(x => pts.forEach((p, i) => (i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1]))), erase ? 0 : st.active);
       changed();
     }
     st.poly = [];
@@ -197,7 +209,7 @@
     if (tool === 'brush' || tool === 'eraser') {
       pushUndo();
       st.drawing = true;
-      st.drawValue = tool === 'eraser' || e.shiftKey ? 0 : 1;
+      st.drawValue = tool === 'eraser' || e.shiftKey ? 0 : st.active;
       st.last = p;
       stamp(p[0], p[1], st.drawValue);
       changed();
@@ -209,7 +221,7 @@
       st.rect = [p[0], p[1], p[0], p[1]];
       st.rectErase = e.shiftKey;
     } else if (tool === 'fill') {
-      floodFill(p[0], p[1], e.shiftKey ? 0 : 1);
+      floodFill(p[0], p[1], e.shiftKey ? 0 : st.active);
     }
   });
 
@@ -243,7 +255,7 @@
       st.rect = null;
       if (Math.abs(x1 - x0) >= 1 && Math.abs(y1 - y0) >= 1) {
         pushUndo();
-        fillPath(x => x.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)), st.rectErase || e.shiftKey ? 0 : 1);
+        fillPath(x => x.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)), st.rectErase || e.shiftKey ? 0 : st.active);
         changed();
       }
       drawUI();
@@ -289,7 +301,6 @@
   $('#mask-opacity').addEventListener('input', opacity);
   $('#mask-visible').addEventListener('change', opacity);
   $('#mask-outline').addEventListener('change', render);
-  $('#mask-color').addEventListener('input', e => { st.color = hexToRgb(e.target.value); render(); });
   opacity();
 
   function undo() {
@@ -306,7 +317,7 @@
   }
   $('#undo').addEventListener('click', undo);
   $('#redo').addEventListener('click', redo);
-  $('#invert').addEventListener('click', () => { if (st.idx < 0) return; pushUndo(); for (let i = 0; i < S * S; i++) st.mask[i] ^= 1; changed(); });
+  $('#invert').addEventListener('click', () => { if (st.idx < 0) return; pushUndo(); const a = st.active, m = st.mask; for (let i = 0; i < S * S; i++) m[i] = m[i] === 0 ? a : m[i] === a ? 0 : m[i]; changed(); });
   $('#clear').addEventListener('click', () => { if (st.idx < 0) return; pushUndo(); st.mask.fill(0); changed(); });
   $('#fit').addEventListener('click', fit);
   $('#save').addEventListener('click', () => save());
@@ -328,7 +339,7 @@
   document.addEventListener('keydown', e => {
     if (currentTab !== 'annotate') return;
     const tag = e.target.tagName;
-    if ((tag === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if ((tag === 'INPUT' && !['range', 'checkbox', 'color'].includes(e.target.type)) || tag === 'SELECT' || tag === 'TEXTAREA') return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey || e.metaKey) {
       if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
@@ -344,6 +355,7 @@
     else if (k === 'h') { $('#mask-visible').checked = !$('#mask-visible').checked; opacity(); }
     else if (k === 'o') { $('#mask-outline').checked = !$('#mask-outline').checked; render(); }
     else if (k === '0') fit();
+    else if (k >= '1' && k <= '9') setActive(+k);
     else if (k === 'v') markVerified();
     else if (k === 'arrowleft' || k === 'a') { e.preventDefault(); go(st.idx - 1); }
     else if (k === 'arrowright' || k === 'd') { e.preventDefault(); go(st.idx + 1); }
@@ -367,8 +379,9 @@
     c.width = c.height = S;
     const x = c.getContext('2d'), id = x.createImageData(S, S), d = id.data;
     let any = false;
+    const one = st.classes.length === 1;  // one class: 0 / 255; several: the class numbers
     for (let i = 0; i < S * S; i++) {
-      const v = st.mask[i] ? 255 : 0;
+      const v = one ? (st.mask[i] ? 255 : 0) : st.mask[i];
       if (v) any = true;
       d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255;
     }
@@ -419,7 +432,8 @@
       x.drawImage(mask, 0, 0, S, S);
       const d = x.getImageData(0, 0, S, S).data;
       const m = new Uint8Array(S * S);
-      for (let k = 0; k < S * S; k++) m[k] = d[k * 4] > 127 ? 1 : 0;
+      const one = st.classes.length === 1;  // 255 is class 1
+      for (let k = 0; k < S * S; k++) { const v = d[k * 4]; m[k] = one ? (v > 0 ? 1 : 0) : v === 255 ? 1 : v; }
       st.mask = m;
       st.undo = []; st.redo = []; st.poly = []; st.dirty = false;
       $('#stage-empty').classList.add('hidden');
@@ -500,12 +514,90 @@
     $('#an-verified').classList.add('hidden');
   }
 
+  // ---------- classes ----------
+  function renderClasses() {
+    const el = $('#an-classes');
+    el.innerHTML = '';
+    st.classes.forEach((c, i) => {
+      const k = i + 1;
+      const row = document.createElement('div');
+      row.className = 'cls' + (st.active === k ? ' sel' : '');
+      row.title = 'Click: paint with this class (' + (k <= 9 ? `key ${k}` : '') + ') · double-click the name: rename';
+      row.innerHTML = `<span class="k">${k <= 9 ? k : ''}</span><input type="color"><span class="n"></span>` +
+        (st.classes.length > 1 ? '<button title="Remove this class: its pixels become background in every mask">×</button>' : '');
+      $('input', row).value = c.color;
+      $('.n', row).textContent = c.name;
+      row.addEventListener('click', e => { if (!['INPUT', 'BUTTON'].includes(e.target.tagName)) setActive(k); });
+      $('input', row).addEventListener('input', e => { c.color = e.target.value; render(); });
+      $('input', row).addEventListener('change', saveClasses);
+      $('.n', row).addEventListener('dblclick', () => {
+        const n = prompt('Class name:', c.name);
+        if (!n || n.trim() === c.name) return;
+        c.name = n.trim();
+        saveClasses();
+      });
+      const rm = $('button', row);
+      if (rm) rm.addEventListener('click', () => removeClass(k));
+      el.appendChild(row);
+    });
+    $('#an-protect').closest('label').classList.toggle('hidden', st.classes.length < 2);
+  }
+
+  function setActive(k) {
+    if (k < 1 || k > st.classes.length) return;
+    st.active = k;
+    renderClasses();
+    if (st.tool === 'eraser') setTool('brush');
+  }
+
+  async function saveClasses() {
+    if (!st.ds) return;
+    try {
+      st.classes = await api(`/api/datasets/${enc(st.ds)}/classes`, { method: 'PUT', json: { classes: st.classes } });
+    } catch (e) { toast(e.message, true); }
+    renderClasses();
+    render();
+  }
+
+  $('#an-add-class').addEventListener('click', async () => {
+    if (!st.ds) return;
+    const k = st.classes.length + 1;
+    const n = prompt('Name of the new class:', `Class ${k}`);
+    if (!n) return;
+    // the mask in hand is saved with the classes it had (one class: 0 / 255)
+    if (st.dirty && !(await save())) return;
+    const palette = ['#ff2d55', '#00e0ff', '#ffd23f', '#3ccf91', '#b36bff', '#ff8a00', '#4c8dff', '#ff5cf0', '#a8e10c', '#00b3a4', '#ff6b6b', '#c9a227'];
+    const used = new Set(st.classes.map(c => c.color.toLowerCase()));
+    st.classes.push({ name: n.trim(), color: palette.find(p => !used.has(p)) || palette[(k - 1) % palette.length] });
+    st.active = k;
+    await saveClasses();
+  });
+
+  async function removeClass(k) {
+    const c = st.classes[k - 1];
+    if (!confirm(`Remove the class "${c.name}"? Its pixels become background in every mask of this dataset, and the classes after it move down by one.`)) return;
+    if (st.dirty && !(await save())) return;
+    try {
+      st.classes = await api(`/api/datasets/${enc(st.ds)}/classes/remove`, { method: 'POST', json: { index: k } });
+    } catch (e) { toast(e.message, true); return; }
+    st.active = Math.min(st.active, st.classes.length);
+    renderClasses();
+    const i = st.idx;
+    st.items = await api(`/api/datasets/${enc(st.ds)}/items`);
+    st.idx = -1;
+    renderList();
+    if (st.items.length) go(Math.min(Math.max(i, 0), st.items.length - 1));
+  }
+
   async function openDataset(name) {
     if (st.dirty) await save();
     st.ds = name;
     st.idx = -1;
     $('#an-dataset').value = name;
     if (!name) { st.items = []; renderList(); showEmpty('Import a dataset in the Data tab.'); return; }
+    st.classes = await api(`/api/datasets/${enc(name)}/classes`);
+    st.active = 1;
+    renderClasses();
     st.items = await api(`/api/datasets/${enc(name)}/items`);
     renderList();
     fit();
@@ -543,6 +635,7 @@
     go(j);
   });
 
+  renderClasses();
   setTool('brush');
   setSize(20);
 })();

@@ -51,6 +51,17 @@ images of C. elegans worms (adults and larvae, crossing at times) among eggs and
 are not in the masks; `data_examples/make_vers_celegans.py [count] [folder] [seed]` makes
 more of them.
 
+*Several classes*: masks holding several values give a dataset of several classes, the
+masks then holding the class of each pixel. Values 1 to 20 are taken as class numbers
+(0 = background); masks in colors give a class per color, in that color; other gray levels,
+up to 20 of them, give classes in increasing order. A mask of a single value, or of more
+than 20 (anti-aliased edges, JPEG), is one class: every non-black pixel. Classes can also
+be added in Annotation. `data_examples/vers_celegans_classes/` holds the same 10 worm images
+with 3 classes (1 = adult, 2 = larva, 3 = egg), made by
+`make_vers_celegans.py 10 data_examples/vers_celegans_classes 2026 classes`. On disk the
+classes are named in `classes.json`; masks of one class stay 0 / 255, and 255 still reads
+as class 1 once there are several, so classes can be added without touching the masks.
+
 *Images of N channels*: a TIFF of 2, 4, 9… channels (not RGB) keeps its channels, and the
 U-Net trained on it takes N channels in. Every axis besides Y and X counts as channels: the
 C axis, but also the pages of a multi-page TIFF (an ImageJ hyperstack `CYX`, a stack of
@@ -109,6 +120,13 @@ the nucleoli; the nucleoli, small, only appear after about ten epochs.
 
 Mouse wheel: zoom. `[` `]`: brush size. H: hide the mask. O: outline only.
 Ctrl+Z / Ctrl+Y: undo / redo. Ctrl+S: save (also done automatically when changing image).
+
+Classes are named and colored in the side panel, as in Annotation 3D: **+ Class** adds
+one (a dataset of one class then becomes one of several), double-click a name to rename
+it, × removes a class (its pixels become background in every mask, the classes after it
+move down by one). 1 to 9 pick the class the tools paint; erasing gives background. "keep
+other classes" makes painting change only the background, and erasing only the pixels of
+the class picked. Invert swaps the class picked and the background.
 ← → or A D: previous / next image. 0: fit to the window.
 
 **Annotation 3D**: a volume slice by slice, in the XY, XZ or YZ plane (V), with its labels,
@@ -164,7 +182,11 @@ the best model so far.
 The marks are kept in `to_review.json` in the folder of a 2D dataset, and in `meta.json`
 (`"to_review": true`) for a 3D one.
 
-*Model*: "U-Net · one mask" is the classic U-Net. "U-Net tracking" is for images whose
+*Model*: "U-Net · one mask" is the classic U-Net. On a dataset of N classes it gives N + 1
+outputs (background first), learnt with a cross-entropy plus a Dice averaged over the
+classes, so that a small class counts as much as a large one; precision, recall and IoU
+are then means over the classes, and the IoU of each class is shown too. A training can
+start from a model only if it gives the same classes. "U-Net tracking" is for images whose
 channels are dates, with track labels (see Data): the network looks at a window of three
 dates (t − 1, t, t + 1) and gives where the objects are at t and, on their pixels, how far
 they move (dx, dy) to t + 1. The same network runs on every date, so each image of 9 dates
@@ -194,6 +216,11 @@ Ctrl + wheel), opacity, color and threshold can be adjusted. Results can be down
 zip, or copied into a dataset to be corrected in Annotation. A model of N channels takes
 images of N channels (TIFF, as in Data); an image with another number of channels is
 refused, with both numbers in the message.
+
+A model of several classes shows each class in its color, with the share of the image of
+each one under it (the threshold does not apply: each pixel gets its likeliest class). Its
+masks hold the class numbers; → Dataset gives a dataset of one class the model's classes,
+and refuses a dataset with another number of classes.
 
 With a U-Net tracking model, each image (a TIFF of several dates) gives its tracks: the
 objects of every date in the color of their track, with the path of their centroids. The

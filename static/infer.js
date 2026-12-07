@@ -91,13 +91,22 @@
   $('#inf-threshold').addEventListener('change', () => { if (st.files.length) run([...st.files], false); });
 
   // ---------- display ----------
-  function colorize(maskImg, canvas, opaque) {
+  const escapeAttr = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  const safeColor = c => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#ffffff');
+  // classes: the mask holds the class of each pixel (0..N), each shown in its color
+  function colorize(maskImg, canvas, opaque, classes) {
     canvas.width = maskImg.naturalWidth; canvas.height = maskImg.naturalHeight;
     const x = canvas.getContext('2d');
     x.drawImage(maskImg, 0, 0);
     const id = x.getImageData(0, 0, canvas.width, canvas.height), d = id.data;
     const [r, g, b] = st.color;
+    const cols = classes ? [[0, 0, 0], ...classes.map(c => hexToRgb(safeColor(c.color)))] : null;
     for (let i = 0; i < d.length; i += 4) {
+      if (cols) {
+        const v = d[i] === 255 ? 1 : d[i], c = cols[v] || [255, 255, 255];
+        d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = opaque || v ? 255 : 0;
+        continue;
+      }
       const on = d[i] > 127;
       if (opaque) { d[i] = d[i + 1] = d[i + 2] = on ? 255 : 0; d[i + 3] = 255; }
       else { d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = on ? 255 : 0; }
@@ -112,7 +121,9 @@
         <div class="split hidden"></div><span class="lbl l hidden" style="left:6px">image</span><span class="lbl r hidden" style="right:6px">prediction</span></div>
       <div class="cap"><span class="nm"></span><span class="muted">${it.width}×${it.height} · ${it.tracks != null
         ? `${it.tracks} track${it.tracks === 1 ? '' : 's'} <a href="#" class="tk-open" title="Open in Processing › Tracking: date by date, table, CSV">open</a>`
-        : (it.coverage * 100).toFixed(1) + '%'}</span></div>`;
+        : (it.coverage * 100).toFixed(1) + '%'}</span></div>` +
+      (it.classes ? `<div class="cap cls-shares">${it.classes.map((k, i) =>
+        `<span title="${escapeAttr(k.name)}"><i style="background:${safeColor(k.color)}"></i>${((it.class_shares?.[i] || 0) * 100).toFixed(1)}%</span>`).join('')}</div>` : '');
     $('.nm', c).textContent = it.name;
     $('.nm', c).title = it.name;
     const base = `/api/inference/sessions/${st.sid}`;
@@ -121,6 +132,7 @@
     m.onload = () => { c._mask = m; paint(c); };
     // U-Net tracking: the tracks, each in its color, instead of the mask
     c._tracks = it.tracks != null;
+    c._classes = it.classes || null;
     m.src = `${base}/${c._tracks ? 'tracks' : 'masks'}/${enc(it.name)}`;
     if (c._tracks) $('.tk-open', c).addEventListener('click', e => { e.preventDefault(); showTab('process'); bus.emit('tk-open', it.source); });
     c._split = 0.5;
@@ -151,7 +163,7 @@
       const x = cv.getContext('2d');
       if (st.show === 'mask') { x.fillStyle = '#000'; x.fillRect(0, 0, cv.width, cv.height); } else x.clearRect(0, 0, cv.width, cv.height);
       x.drawImage(c._mask, 0, 0);
-    } else colorize(c._mask, cv, st.show === 'mask');
+    } else colorize(c._mask, cv, st.show === 'mask', c._classes);
     cv.style.opacity = st.show === 'mask' || c._tracks ? 1 : $('#inf-opacity').value / 100;  // tracks: their colors as they are
     cv.style.display = st.show === 'image' ? 'none' : 'block';
     placeSplit(c);

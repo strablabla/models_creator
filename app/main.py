@@ -150,6 +150,25 @@ def review_item(name: str, item: str, to_review: bool = Body(..., embed=True)):
     return {"ok": True}
 
 
+@app.get("/api/datasets/{name}/classes")
+def dataset_classes(name: str):
+    d = _guard(storage.dataset_dir, name)
+    if not d.exists():
+        raise HTTPException(404, "Not found")
+    return storage.read_classes(d)
+
+
+@app.put("/api/datasets/{name}/classes")
+def put_dataset_classes(name: str, classes: list = Body(..., embed=True)):
+    return _guard(storage.set_classes, name, classes)
+
+
+@app.post("/api/datasets/{name}/classes/remove")
+def remove_dataset_class(name: str, index: int = Body(..., embed=True)):
+    """Annotation: removes class `index` (1-based) and its pixels from every mask."""
+    return _guard(storage.remove_class, name, index)
+
+
 @app.get("/api/datasets/{name}/image/{item}")
 def get_image(name: str, item: str, size: int | None = None):
     d = _guard(storage.dataset_dir, name)
@@ -498,11 +517,23 @@ def session_to_dataset(sid: str, dataset: str = Body(..., embed=True)):
     have, n_in = storage.channels_of(ds), storage.channels_of(d)
     if have is not None and n_in is not None and have != n_in:
         raise HTTPException(400, f"These images have {n_in} channel(s), those of {dataset!r} {have}")
+    # the classes of the model: a dataset of one class takes them, one of
+    # several must have as many
+    got = inference.session_classes(d)
+    classes = storage.read_classes(ds) if ds.exists() else [storage.default_class(1)]
+    if len(got) > 1 and len(classes) == 1:
+        classes = got
+    elif len(got) > 1 and len(got) != len(classes):
+        raise HTTPException(400, f"The model gives {len(got)} classes, the dataset {dataset!r} has {len(classes)}")
     (ds / "imgs").mkdir(parents=True, exist_ok=True)
     (ds / "masks").mkdir(exist_ok=True)
+    if len(classes) > 1:
+        storage.write_classes(ds, classes)
     added = []
     for p in (d / "imgs").glob("*.png"):
-        mask = Image.open(d / "masks" / p.name).convert("L").resize((storage.SIZE, storage.SIZE), Image.NEAREST)
+        cls = storage.class_map(np.asarray(Image.open(d / "masks" / p.name).convert("L")
+                                           .resize((storage.SIZE, storage.SIZE), Image.NEAREST)))
+        mask = storage.mask_png(cls, len(classes))
         npy = p.with_suffix(".npy")
         if npy.exists():  # N channels: the channels, and their picture
             chans = storage.resize_channels(np.load(npy))

@@ -1,7 +1,12 @@
 """Datasets on disk: data/datasets/<name>/imgs/<item>.png and masks/<item>.png.
 
 Every image is stored as a 512x512 RGB PNG, every mask as a 512x512 PNG
-holding 0 (background) or 255 (object). An image of N channels (a TIFF of
+holding 0 (background) or 255 (object).
+
+Classes: classes.json, [{"name", "color"}, ...], names the classes 1..N of a
+dataset (one class, "Object", without the file). With N >= 2 the masks hold
+the class of each pixel, 0..N; 255 still counts as class 1, so the masks of a
+dataset of one class stay valid when classes are added. An image of N channels (a TIFF of
 2, 4, 9... channels, not RGB) is also stored as imgs/<item>.npy, (N, 512, 512)
 uint8: that is what the model gets, the PNG (the channels in colors) being
 what Annotation shows. All the images of a dataset have the same number of
@@ -36,6 +41,10 @@ for d in (DATASETS, MODELS, INFERENCE):
     d.mkdir(parents=True, exist_ok=True)
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"}
+PALETTE = ["#ff2d55", "#00e0ff", "#ffd23f", "#3ccf91", "#b36bff", "#ff8a00", "#4c8dff",
+           "#ff5cf0", "#a8e10c", "#00b3a4", "#ff6b6b", "#c9a227"]
+MAX_CLASSES = 254           # mask values 1..254 (255 is class 1)
+MAX_IMPORT_CLASSES = 20     # an imported mask of more values is taken as one class (anti-aliasing, JPEG)
 MASK_SUFFIXES = ("_mask", "_masks", "-mask", "_label", "_labels", "_seg", "_gt", "_annotation")
 _SAFE = re.compile(r"^[^/\\:*?\"<>|]+$")
 
@@ -178,6 +187,7 @@ def list_datasets():
             "annotated": sum(1 for i in items if i["annotated"]),
             "to_review": sum(1 for i in items if i["to_review"]),
             "channels": channels_of(d) or 3,
+            "classes": read_classes(d),
             "tracks": len(list((d / "masks").glob("*.npy"))) if (d / "masks").exists() else 0,
         })
     return out
@@ -197,6 +207,113 @@ def list_items(name: str):
             annotated = bool(np.asarray(Image.open(m)).any())
         items.append({"name": p.stem, "annotated": annotated, "to_review": p.stem in review})
     return items
+
+
+# ---------------- classes ----------------
+
+CLASSES_FILE = "classes.json"
+
+
+def default_class(i: int) -> dict:
+    """Class i (1-based) before the user names it."""
+    return {"name": "Object" if i == 1 else f"Class {i}", "color": PALETTE[(i - 1) % len(PALETTE)]}
+
+
+def read_classes(d: Path) -> list:
+    try:
+        classes = json.loads((d / CLASSES_FILE).read_text(encoding="utf-8"))
+        if isinstance(classes, list) and classes:
+            return classes
+    except (OSError, ValueError):
+        pass
+    return [default_class(1)]
+
+
+def _clean_classes(classes: list) -> list:
+    if not 1 <= len(classes) <= MAX_CLASSES:
+        raise ValueError(f"Between 1 and {MAX_CLASSES} classes")
+    out, seen = [], set()
+    for i, c in enumerate(classes, 1):
+        n = str(c.get("name", "")).strip() or default_class(i)["name"]
+        if n.lower() in seen or n.lower() == "background":
+            raise ValueError(f"Class names must be different, and not 'background': {n!r}")
+        seen.add(n.lower())
+        color = str(c.get("color", ""))
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            color = default_class(i)["color"]
+        out.append({"name": n, "color": color.lower()})
+    return out
+
+
+def write_classes(d: Path, classes: list) -> list:
+    classes = _clean_classes(classes)
+    tmp = d / "classes.tmp"
+    tmp.write_text(json.dumps(classes, indent=1), encoding="utf-8")
+    tmp.replace(d / CLASSES_FILE)
+    return classes
+
+
+def set_classes(name: str, classes: list) -> list:
+    """Names and colors of the classes 1..N. Their number can only grow here
+    (remove_class takes one away, with its pixels); going from one class to
+    several keeps the masks as they are (255 = class 1)."""
+    d = dataset_dir(name)
+    if not d.exists():
+        raise FileNotFoundError(name)
+    if len(classes) < len(read_classes(d)):
+        raise ValueError("A class is removed with remove_class")
+    return write_classes(d, classes)
+
+
+def remove_class(name: str, k: int) -> list:
+    """Removes class k (1-based): its pixels become background, the classes
+    after it move down by one. Back to one class, the masks are 0 / 255."""
+    d = dataset_dir(name)
+    classes = read_classes(d)
+    if len(classes) < 2:
+        raise ValueError("A dataset keeps at least one class")
+    if not 1 <= k <= len(classes):
+        raise ValueError(f"No class {k}")
+    del classes[k - 1]
+    lut = np.arange(256, dtype=np.uint8)
+    lut[255] = 1
+    lut = np.where(lut == k, 0, np.where(lut > k, lut - 1, lut)).astype(np.uint8)
+    if len(classes) == 1:
+        lut = np.where(lut > 0, 255, 0).astype(np.uint8)
+    for p in (d / "masks").glob("*.png") if (d / "masks").exists() else []:
+        m = np.asarray(Image.open(p).convert("L"))
+        new = lut[m]
+        if not np.array_equal(new, m):
+            Image.fromarray(new, "L").save(p)
+    if len(classes) == 1 and classes[0] == default_class(1):
+        (d / CLASSES_FILE).unlink(missing_ok=True)
+        return classes
+    return write_classes(d, classes)
+
+
+def class_map(m: np.ndarray) -> np.ndarray:
+    """Mask values (0..N, or 255) -> classes 0..N, uint8."""
+    m = np.asarray(m, dtype=np.uint8)
+    return np.where(m == 255, 1, m).astype(np.uint8)
+
+
+def load_mask(d: Path, item: str) -> np.ndarray:
+    """The classes of an item, (512, 512) uint8 0..N (zeros without a mask)."""
+    p = d / "masks" / f"{item}.png"
+    if not p.exists():
+        return np.zeros((SIZE, SIZE), np.uint8)
+    return class_map(np.asarray(Image.open(p).convert("L")))
+
+
+def mask_png(cls: np.ndarray, n_classes: int) -> Image.Image:
+    """The PNG of a class map in a dataset of n_classes: 0 / 255 for one class
+    (as before classes), else the class numbers."""
+    cls = np.asarray(cls)
+    if n_classes <= 1:
+        return Image.fromarray((cls > 0).astype(np.uint8) * 255, "L")
+    if cls.size and int(cls.max()) > n_classes:
+        raise ValueError(f"class {int(cls.max())} in the mask, but the dataset has {n_classes}")
+    return Image.fromarray(cls.astype(np.uint8), "L")
 
 
 REVIEW_FILE = "to_review.json"
@@ -301,11 +418,78 @@ def save_uploaded_mask(name: str, filename: str, data: bytes) -> str:
         # the PNG of the item, unless a PNG mask is given for it
         Image.fromarray((lab.max(0) > 0).astype(np.uint8) * 255).save(d / "_masks_in" / f"{stem}.union.png")
         return stem
-    mask = to_mask(open_image(data))
-    if mask.size != (SIZE, SIZE):
-        mask = mask.resize((SIZE, SIZE), Image.NEAREST)
-    mask.save(d / "_masks_in" / f"{stem}.png")
+    raw, colored = mask_values(open_image(data))
+    if raw.shape != (SIZE, SIZE):
+        raw = np.asarray(Image.fromarray(raw.astype(np.int32)).resize((SIZE, SIZE), Image.NEAREST))
+    # the values are read as classes in finalize, over all the masks dropped together
+    np.savez_compressed(d / "_masks_in" / f"{stem}.raw.npz", raw=raw.astype(np.int32), colored=colored)
     return stem
+
+
+def mask_values(img: Image.Image):
+    """A dropped mask as it is: (values, colored). Values are gray levels, or
+    0xRRGGBB when the mask has colors; transparent pixels are background."""
+    if img.mode == "F":
+        return (np.asarray(img) > 0).astype(np.int64) * 255, False
+    if img.mode in ("I;16", "I;16B", "I;16L", "I"):
+        return np.asarray(img).astype(np.int64), False
+    if img.mode in ("1", "L"):
+        return np.asarray(img.convert("L")).astype(np.int64), False
+    rgba = np.asarray(img.convert("RGBA")).astype(np.int64)
+    r, g, b, on = rgba[..., 0], rgba[..., 1], rgba[..., 2], rgba[..., 3] > 0
+    if ((r == g) & (g == b)).all():
+        return np.where(on, r, 0), False
+    return np.where(on, (r << 16) | (g << 8) | b, 0), True
+
+
+def _import_classes(d: Path, raws: dict):
+    """The class maps of masks dropped together, and the classes of the
+    dataset after them. Several values in the masks become classes: small
+    numbers (1..20) as they are, colors (or other gray levels, up to 20) in
+    increasing order, a color class taking the color. One value, or more
+    than 20 (anti-aliased edges, JPEG), is one class: every non-black pixel."""
+    classes = read_classes(d)
+    vals, colored = set(), False
+    for arr, col in raws.values():
+        vals.update(np.unique(arr).tolist())
+        colored |= col
+    vals.discard(0)
+    vals = sorted(vals)
+    multi = len(vals) >= 2 and len(vals) <= MAX_IMPORT_CLASSES
+    if len(vals) == 1 and not colored and 1 < vals[0] <= len(classes):
+        multi = True  # masks of one class of a dataset that has several
+    if not multi:
+        return {k: (a > 0).astype(np.uint8) for k, (a, _) in raws.items()}, classes
+    if not colored and vals[-1] <= MAX_IMPORT_CLASSES:
+        lut = {v: v for v in vals}
+        n = max(vals[-1], len(classes))
+        new = [classes[i] if i < len(classes) else default_class(i + 1) for i in range(n)]
+    else:
+        hexes = [f"#{v:06x}" if colored else None for v in vals]
+        if len(classes) == 1:  # the dropped classes define those of the dataset
+            new = [{"name": default_class(i + 1)["name"] if i else classes[0]["name"],
+                    "color": hexes[i] or default_class(i + 1)["color"]} for i in range(len(vals))]
+            lut = {v: i + 1 for i, v in enumerate(vals)}
+        else:  # a color already a class keeps it, the others are added
+            new = list(classes)
+            have = {c["color"].lower(): i + 1 for i, c in enumerate(new)}
+            lut = {}
+            for v, h in zip(vals, hexes):
+                if h and h in have:
+                    lut[v] = have[h]
+                else:
+                    new.append({"name": f"Class {len(new) + 1}", "color": h or default_class(len(new) + 1)["color"]})
+                    lut[v] = len(new)
+    if len(new) > MAX_CLASSES:
+        raise ValueError(f"{len(new)} classes: at most {MAX_CLASSES}")
+    table_v = np.array(sorted(lut), dtype=np.int64)
+    table_c = np.array([lut[v] for v in sorted(lut)], dtype=np.uint8)
+    out = {}
+    for k, (a, _) in raws.items():
+        idx = np.searchsorted(table_v, a)
+        idx = np.clip(idx, 0, len(table_v) - 1)
+        out[k] = np.where((a > 0) & (table_v[idx] == a), table_c[idx], 0).astype(np.uint8)
+    return out, new
 
 
 def match_mask(cand: str, stems) -> str | None:
@@ -333,15 +517,21 @@ def finalize(name: str):
     stems = {p.stem for p in imgs.glob("*.png")} if imgs.exists() else set()
     paired = orphans = 0
     if incoming.exists():
-        for m in incoming.glob("*.png"):
-            if m.name.endswith(".union.png"):
-                continue
-            target = match_mask(m.stem, stems)
+        raws = {}
+        for m in incoming.glob("*.raw.npz"):
+            target = match_mask(m.name[: -len(".raw.npz")], stems)
             if target:
-                shutil.move(str(m), masks / f"{target}.png")
-                paired += 1
+                with np.load(m) as z:
+                    raws[target] = (z["raw"].astype(np.int64), bool(z["colored"]))
             else:
                 orphans += 1
+        if raws:
+            maps, classes = _import_classes(d, raws)
+            if len(classes) > 1 or (d / CLASSES_FILE).exists():
+                write_classes(d, classes)
+            for target, cls in maps.items():
+                mask_png(cls, len(classes)).save(masks / f"{target}.png")
+                paired += 1
         for m in incoming.glob("*.npy"):  # track labels
             target = match_mask(m.stem, stems)
             if not target:
@@ -367,7 +557,12 @@ def write_mask(name: str, item: str, data: bytes):
     check_name(item)
     if not (d / "imgs" / f"{item}.png").exists():
         raise FileNotFoundError(item)
-    mask = to_mask(open_image(data))
+    n = len(read_classes(d))
+    img = open_image(data)
+    if n == 1:  # every non-black pixel is the object
+        mask = to_mask(img)
+    else:  # gray levels = class numbers (255 = class 1)
+        mask = mask_png(class_map(np.asarray(img.convert("L"))), n)
     if mask.size != (SIZE, SIZE):
         mask = mask.resize((SIZE, SIZE), Image.NEAREST)
     (d / "masks").mkdir(exist_ok=True)

@@ -30,7 +30,8 @@ def _unet_from_state_dict(sd):
 
 
 class TorchRunner:
-    """Prediction with a PyTorch model: 512x512xN in [0, 1] -> (H, W) bool mask."""
+    """Prediction with a PyTorch model: 512x512xN in [0, 1] -> (H, W) bool mask
+    (one output), or classes uint8 0..N (N + 1 outputs, argmax)."""
 
     def __init__(self, model, device):
         self.model, self.device = model.eval().to(device), device
@@ -41,7 +42,7 @@ class TorchRunner:
             out = self.model(x)
         if out.shape[1] == 1:
             return (torch.sigmoid(out[0, 0]) > threshold).cpu().numpy()
-        return out[0].argmax(0).cpu().numpy() > 0
+        return out[0].argmax(0).cpu().numpy().astype(np.uint8)
 
     def raw(self, x_hwc):
         """The outputs of the network, (C, H, W) float32."""
@@ -61,6 +62,12 @@ def load_model(path: Path):
     if path.suffix in (".keras", ".h5"):
         from . import tf_backend
         runner, cfg = tf_backend.load(path)
+        try:
+            meta = json.loads(storage.model_meta_path(path.stem).read_text(encoding="utf-8"))
+            if (meta.get("config") or {}).get("classes"):
+                cfg["classes"] = meta["config"]["classes"]
+        except (OSError, ValueError):
+            pass
         info.update(kind="Keras model (TensorFlow)", framework="tensorflow", config=cfg)
     else:
         apply_torch_threads()
@@ -78,6 +85,8 @@ def load_model(path: Path):
                 if cfg.get("task") == "tracking":
                     extra = {k: cfg[k] for k in ("task", "frames", "window", "disp_scale")}
                     info["kind"] = "U-Net tracking (PyTorch)"
+                elif cfg.get("classes"):
+                    extra = {"classes": cfg["classes"]}
             elif isinstance(obj, dict):
                 sd = obj
                 info["kind"] = "U-Net (PyTorch state_dict)"
@@ -117,26 +126,43 @@ def model_summary(path: Path):
     return out
 
 
+def mask_image(mask: np.ndarray) -> Image.Image:
+    """A prediction as a PNG: 0 / 255 for a bool mask, the class numbers
+    (0..N) for classes."""
+    if mask.dtype == bool:
+        return Image.fromarray(mask.astype(np.uint8) * 255, mode="L")
+    return Image.fromarray(mask.astype(np.uint8), mode="L")
+
+
+def shares(mask: np.ndarray) -> dict:
+    """Coverage (any object) and, for classes, the share of each class."""
+    out = {"coverage": float((mask > 0).mean())}
+    if mask.dtype != bool:
+        n = int(mask.max()) if mask.size else 0
+        out["class_shares"] = (np.bincount(mask.ravel(), minlength=n + 1)[1:] / mask.size).tolist()
+    return out
+
+
 def predict(runner, img: Image.Image, threshold: float):
-    """Image of any size -> 0/255 mask of the same size, predicted at 512x512."""
+    """Image of any size -> mask of the same size, predicted at 512x512."""
     rgb = storage.to_rgb(img)
     small = rgb.resize((storage.SIZE, storage.SIZE), Image.BILINEAR)
     mask = runner(np.asarray(small, dtype=np.float32) / 255.0, threshold)
-    m = Image.fromarray((mask * 255).astype(np.uint8), mode="L")
+    m = mask_image(mask)
     if m.size != rgb.size:
         m = m.resize(rgb.size, Image.NEAREST)
-    return rgb, m, float(mask.mean())
+    return rgb, m, shares(mask)
 
 
 def predict_channels(runner, chans: np.ndarray, threshold: float):
-    """(N, H, W) uint8 image -> 0/255 mask of size (H, W), predicted at 512x512."""
+    """(N, H, W) uint8 image -> mask of size (H, W), predicted at 512x512."""
     h, w = chans.shape[1:]
     small = storage.resize_channels(chans).transpose(1, 2, 0)
     mask = runner(np.ascontiguousarray(small, dtype=np.float32) / 255.0, threshold)
-    m = Image.fromarray((mask * 255).astype(np.uint8), mode="L")
+    m = mask_image(mask)
     if m.size != (w, h):
         m = m.resize((w, h), Image.NEAREST)
-    return m, float(mask.mean())
+    return m, shares(mask)
 
 
 def predict_tracking(runner, cfg: dict, chans: np.ndarray):
@@ -183,6 +209,21 @@ def new_session():
     return sid
 
 
+def model_classes(info: dict) -> list:
+    """The classes a model gives: those it was trained with, else as many
+    unnamed ones as its outputs say (one output: one class)."""
+    cfg = info.get("config") or {}
+    if cfg.get("classes"):
+        return cfg["classes"]
+    n = cfg.get("out_channels") or 1
+    return [storage.default_class(i) for i in range(1, max(n - 1, 1) + 1)] if n > 1 else [storage.default_class(1)]
+
+
+def session_classes(d: Path) -> list:
+    """The classes of the last model run in a session."""
+    return storage.read_classes(d)
+
+
 def session_dir(sid: str) -> Path:
     if not sid.isalnum():
         raise ValueError("session")
@@ -198,6 +239,12 @@ def run_on_files(sid: str, model_path: Path, threshold: float, files):
     want = cfg.get("in_channels")  # unknown for TorchScript
     tracking_model = cfg.get("task") == "tracking"
     d = session_dir(sid)
+    classes = model_classes(info)
+    if not tracking_model:  # the masks of the session are those of this model: its classes go with them
+        if len(classes) > 1:
+            storage.write_classes(d, classes)
+        else:
+            (d / storage.CLASSES_FILE).unlink(missing_ok=True)
     results = []
     for filename, data in files:
         stem = storage.clean_stem(filename)
@@ -216,16 +263,18 @@ def run_on_files(sid: str, model_path: Path, threshold: float, files):
             np.save(d / "imgs" / f"{stem}.npy", chans)
             mask, cover, res = run_tracking(sid, d, stem, runner, cfg, chans, threshold)
             shown = storage.composite(chans)
-            extra = {"tracks": len(res["tracks"]), "source": res["source"]}
+            extra = {"tracks": len(res["tracks"]), "source": res["source"], "coverage": cover}
         elif chans is not None:
-            mask, cover = predict_channels(runner, chans, threshold)
+            mask, extra = predict_channels(runner, chans, threshold)
             np.save(d / "imgs" / f"{stem}.npy", chans)
             shown = storage.composite(chans)
         else:
-            shown, mask, cover = predict(runner, storage.open_image(data), threshold)
+            shown, mask, extra = predict(runner, storage.open_image(data), threshold)
+        if len(classes) > 1 and not tracking_model:
+            extra["classes"] = classes
         shown.save(d / "imgs" / f"{stem}.png")
         mask.save(d / "masks" / f"{stem}.png")
-        results.append({"name": stem, "width": shown.width, "height": shown.height, "coverage": cover,
+        results.append({"name": stem, "width": shown.width, "height": shown.height,
                         "channels": n, **extra})
     return results
 
