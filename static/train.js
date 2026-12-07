@@ -138,7 +138,9 @@
         metric('Loss (val)', fmtNum(last.val.loss), `train ${fmtNum(last.train.loss, 3)}`),
         metric('Accuracy (val)', fmtPct(last.val.accuracy), `train ${fmtPct(last.train.accuracy)}`),
         metric('Recall (val)', fmtPct(last.val.recall), `train ${fmtPct(last.train.recall)}`),
-        metric('IoU (val)', fmtPct(last.val.iou), `train ${fmtPct(last.train.iou)}`),
+        metric(last.val.class_iou ? 'Mean IoU (val)' : 'IoU (val)', fmtPct(last.val.iou), `train ${fmtPct(last.train.iou)}`),
+        ...(last.val.class_iou || []).slice(0, 8).map((v, k) => metric(`IoU ${escapeHtml(s.config.classes?.[k]?.name || 'class ' + (k + 1))}`,
+          v == null ? '–' : fmtPct(v), last.train.class_iou?.[k] == null ? '' : `train ${fmtPct(last.train.class_iou[k])}`)),
         last.val.disp_err != null ? metric('Displacement error (val)', `${last.val.disp_err.toFixed(2)} px`, `train ${last.train.disp_err.toFixed(2)} px`) : '',
         b ? metric('Best epoch', b.epoch, `val loss ${fmtNum(b.val.loss, 3)}`) : '',
       ].join('') : '';

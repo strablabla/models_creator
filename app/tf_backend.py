@@ -80,20 +80,37 @@ def _loss(logits, y):
     return bce + dice
 
 
+def _loss_multi(logits, y):
+    """Several classes: y (B, H, W) int; cross-entropy + soft Dice averaged
+    over the classes (not the background), as the PyTorch side."""
+    k = tf.shape(logits)[-1]
+    ce = tf.reduce_mean(tf.nn.sparse_softmax_cross_entropy_with_logits(labels=y, logits=logits))
+    p = tf.nn.softmax(logits)[..., 1:]
+    t = tf.one_hot(y, k)[..., 1:]
+    inter = tf.reduce_sum(p * t, axis=[0, 1, 2])
+    union = tf.reduce_sum(p, axis=[0, 1, 2]) + tf.reduce_sum(t, axis=[0, 1, 2])
+    return ce + tf.reduce_mean(1 - (2 * inter + 1) / (union + 1))
+
+
 def _counts(logits, y):
-    pred = logits > 0  # sigmoid(logits) > 0.5
-    t = y > 0.5
-    f = lambda m: tf.reduce_sum(tf.cast(m, tf.int64))
-    return f(pred & t), f(pred & ~t), f(~pred & ~t), f(~pred & t)
+    """Confusion matrix (truth x prediction)."""
+    if logits.shape[-1] == 1:
+        pred = tf.cast(logits[..., 0] > 0, tf.int32)  # sigmoid(logits) > 0.5
+        t, k = tf.cast(y[..., 0] > 0.5, tf.int32), 2
+    else:
+        pred, t, k = tf.argmax(logits, -1, output_type=tf.int32), y, logits.shape[-1]
+    return tf.math.confusion_matrix(tf.reshape(t, [-1]), tf.reshape(pred, [-1]), num_classes=k, dtype=tf.int64)
 
 
-def _arrays(pairs):
+def _arrays(pairs, n_classes=1):
     x = np.stack([p[0] for p in pairs]).astype(np.float32) / 255.0
-    y = np.stack([p[1] for p in pairs]).astype(np.float32)[..., None]
-    return x, y
+    y = np.stack([p[1] for p in pairs])
+    if n_classes == 1:
+        return x, (y > 0).astype(np.float32)[..., None]
+    return x, y.astype(np.int32)
 
 
-def init_model(cfg, n_in: int):
+def init_model(cfg, n_in: int, n_out: int = 1):
     """The Keras model cfg["init_model"] with its weights (read in safe mode),
     to train further; its size replaces the one of the form."""
     name = cfg["init_model"]
@@ -101,8 +118,9 @@ def init_model(cfg, n_in: int):
     shape_in, shape_out = model.input_shape, model.output_shape
     if shape_in[-1] != n_in:
         raise RuntimeError(f"{name} takes {shape_in[-1]} channel(s), the images of this dataset have {n_in}")
-    if shape_out[-1] != 1:
-        raise RuntimeError(f"{name} gives {shape_out[-1]} outputs: a training starts only from a one-mask U-Net")
+    if shape_out[-1] != n_out:
+        outs = lambda n: "one class" if n == 1 else f"{n - 1} classes"
+        raise RuntimeError(f"{name} gives {outs(shape_out[-1])}, the dataset has {outs(n_out)}")
     try:
         meta = json.loads(storage.model_meta_path(name).read_text(encoding="utf-8"))
         cfg["base"], cfg["depth"] = meta["config"]["base"], meta["config"]["depth"]
@@ -116,10 +134,13 @@ def train(trainer, cfg, train_names, val_names, batch, rng):
 
     tf.keras.utils.set_random_seed(cfg.get("seed", 0))
     n_in = cfg.get("in_channels", 3)
+    nc = len(cfg.get("classes") or [0])
+    n_out = 1 if nc == 1 else nc + 1
+    loss_fn = _loss if nc == 1 else _loss_multi
     if cfg.get("init_model"):
-        model = init_model(cfg, n_in)
+        model = init_model(cfg, n_in, n_out)
     else:
-        model = build_unet(cfg["base"], cfg["depth"], in_channels=n_in)
+        model = build_unet(cfg["base"], cfg["depth"], in_channels=n_in, out_channels=n_out)
     bs = cfg["batch_size"]
     batches = (len(train_names) + bs - 1) // bs
     # cosine decay over the whole training, as the PyTorch side does per epoch
@@ -130,19 +151,20 @@ def train(trainer, cfg, train_names, val_names, batch, rng):
     def train_step(x, y):
         with tf.GradientTape() as tape:
             logits = model(x, training=True)
-            loss = _loss(logits, y)
+            loss = loss_fn(logits, y)
         opt.apply_gradients(zip(tape.gradient(loss, model.trainable_variables), model.trainable_variables))
         return loss, _counts(logits, y)
 
     @tf.function(reduce_retracing=True)
     def eval_step(x, y):
         logits = model(x, training=False)
-        return _loss(logits, y), _counts(logits, y)
+        return loss_fn(logits, y), _counts(logits, y)
 
     dev = info()["device_used"]
     trainer.set(state="running", device=f"TensorFlow {tf.__version__} · {dev}", n_train=len(train_names),
                 n_val=len(val_names), params=int(model.count_params()), batches=batches,
-                message=f"{len(train_names)} training images, {len(val_names)} validation images")
+                message=f"{len(train_names)} training images, {len(val_names)} validation images"
+                        + (f", {nc} classes" if nc > 1 else ""))
     out_path = storage.MODELS / f"{cfg['model_name']}.keras"
 
     def save(best, history):
@@ -150,7 +172,8 @@ def train(trainer, cfg, train_names, val_names, batch, rng):
         model.save(tmp)
         tmp.replace(out_path)
         meta = trainer.meta(cfg, best, history)
-        meta["config"] = {"in_channels": n_in, "out_channels": 1, "base": cfg["base"], "depth": cfg["depth"]}
+        meta["config"] = {"in_channels": n_in, "out_channels": n_out, "base": cfg["base"], "depth": cfg["depth"],
+                          "classes": cfg.get("classes")}
         storage.model_meta_path(cfg["model_name"]).write_text(json.dumps(meta), encoding="utf-8")
         storage.remove_other_model_files(cfg["model_name"], keep=out_path)
 
@@ -161,19 +184,19 @@ def train(trainer, cfg, train_names, val_names, batch, rng):
             if trainer.stopping:
                 break
             names = train_names[b * bs:(b + 1) * bs]
-            x, y = _arrays(batch(names, cfg.get("augment", True)))
+            x, y = _arrays(batch(names, cfg.get("augment", True)), nc)
             loss, c = train_step(x, y)
             loss = float(loss)
-            tr.add(*(int(v) for v in c), loss, len(names))
+            tr.add_conf(c.numpy(), loss, len(names))
             trainer.set(epoch=epoch, batch=b + 1, batch_loss=loss)
         if trainer.stopping:
             break
         va = Counts()
         for b in range(0, len(val_names), bs):
             names = val_names[b:b + bs]
-            x, y = _arrays(batch(names, False))
+            x, y = _arrays(batch(names, False), nc)
             loss, c = eval_step(x, y)
-            va.add(*(int(v) for v in c), float(loss), len(names))
+            va.add_conf(c.numpy(), float(loss), len(names))
         lr = float(sched(opt.iterations))
         trainer.end_epoch(epoch, tr, va, lr, save)
     return out_path
@@ -187,9 +210,10 @@ class KerasRunner:
         self.model = keras.models.load_model(path, compile=False)
 
     def __call__(self, x_hwc, threshold):
+        """Bool mask for one output; classes (uint8 0..N) for N + 1 outputs."""
         out = np.asarray(self.model(x_hwc[None], training=False))[0]
         if out.shape[-1] > 1:
-            return out.argmax(-1) > 0
+            return out.argmax(-1).astype(np.uint8)
         out = out[..., 0]
         if out.min() < 0 or out.max() > 1:  # logits (ours), else already probabilities
             out = 1 / (1 + np.exp(-out))

@@ -5,7 +5,9 @@ training steps come from PyTorch (here) or TensorFlow (tf_backend.py),
 whichever the settings name.
 
 Two tasks for 2D datasets:
-- segmentation: one mask per image (the classic U-Net);
+- segmentation: one mask per image (the classic U-Net). One class: one output,
+  sigmoid; N >= 2 classes (classes.json of the dataset): N + 1 outputs
+  (background first), softmax;
 - tracking (PyTorch only), for images whose channels are dates: the network
   looks at a window of 3 dates (t - 1, t, t + 1) and gives where the objects
   are at t, and on their pixels their displacement (dx, dy) from t to t + 1.
@@ -24,7 +26,6 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
-from PIL import Image
 
 from . import settings, storage
 from .unet import UNet, count_parameters
@@ -49,14 +50,9 @@ def pick_device():
 
 
 def load_pair(ds_dir: Path, item: str):
-    """(H, W, N) uint8 image (N = 3 for RGB, else its channels) and bool mask."""
-    img = storage.image_array(ds_dir, item)
-    mpath = ds_dir / "masks" / f"{item}.png"
-    if mpath.exists():
-        mask = np.asarray(Image.open(mpath).convert("L")) > 127
-    else:
-        mask = np.zeros(img.shape[:2], dtype=bool)
-    return img, mask
+    """(H, W, N) uint8 image (N = 3 for RGB, else its channels) and its
+    classes, (H, W) uint8 0..C (one class: 0 / 1)."""
+    return storage.image_array(ds_dir, item), storage.load_mask(ds_dir, item)
 
 
 def augment(img, mask):
@@ -156,9 +152,12 @@ def tracking_loss(out, y):
     return seg + reg
 
 
-def to_tensors(pairs):
+def to_tensors(pairs, n_classes=1):
+    """y: (B, 1, H, W) float 0 / 1 for one class, (B, H, W) long classes else."""
     x = torch.from_numpy(np.stack([p[0] for p in pairs])).permute(0, 3, 1, 2).float() / 255.0
-    y = torch.from_numpy(np.stack([p[1] for p in pairs])).unsqueeze(1).float()
+    y = torch.from_numpy(np.stack([p[1] for p in pairs]).astype(np.int64))
+    if n_classes == 1:
+        return x, (y > 0).unsqueeze(1).float()
     return x, y
 
 
@@ -169,29 +168,47 @@ def dice_loss(logits, target, eps=1.0):
     return (1 - (2 * inter + eps) / (union + eps)).mean()
 
 
+def multiclass_loss(logits, target):
+    """Cross-entropy + soft Dice averaged over the classes (not the
+    background): a small class counts as much as a large one."""
+    ce = F.cross_entropy(logits, target)
+    p = torch.softmax(logits, 1)[:, 1:]
+    t = F.one_hot(target, logits.shape[1]).permute(0, 3, 1, 2)[:, 1:].float()
+    inter = (p * t).sum(dim=(0, 2, 3))
+    union = p.sum(dim=(0, 2, 3)) + t.sum(dim=(0, 2, 3))
+    return ce + (1 - (2 * inter + 1) / (union + 1)).mean()
+
+
 class Counts:
-    """Pixel confusion counts, summed over an epoch."""
+    """Pixel confusion matrix (rows: truth, columns: prediction; 0 is the
+    background), summed over an epoch."""
 
     def __init__(self):
-        self.tp = self.fp = self.tn = self.fn = 0
+        self.conf = None
         self.loss = 0.0
         self.n = 0
         self.disp_err = 0.0  # tracking: summed error of the displacements (px)
         self.disp_n = 0
 
-    def add(self, tp, fp, tn, fn, loss, n):
-        self.tp += int(tp)
-        self.fp += int(fp)
-        self.tn += int(tn)
-        self.fn += int(fn)
+    def add_conf(self, conf, loss, n):
+        conf = np.asarray(conf, dtype=np.int64)
+        self.conf = conf if self.conf is None else self.conf + conf
         self.loss += float(loss) * n
         self.n += n
 
+    def add(self, tp, fp, tn, fn, loss, n):
+        self.add_conf([[int(tn), int(fp)], [int(fn), int(tp)]], loss, n)
+
     def add_torch(self, logits, target, loss, threshold=0.5):
-        pred = torch.sigmoid(logits) > threshold
-        t = target > 0.5
-        self.add((pred & t).sum(), (pred & ~t).sum(), (~pred & ~t).sum(), (~pred & t).sum(),
-                 loss, target.shape[0])
+        if logits.shape[1] == 1 or target.dim() == logits.dim():  # one class (or tracking presence)
+            pred = torch.sigmoid(logits) > threshold
+            t = target > 0.5
+            self.add((pred & t).sum(), (pred & ~t).sum(), (~pred & ~t).sum(), (~pred & t).sum(),
+                     loss, target.shape[0])
+            return
+        k = logits.shape[1]
+        conf = torch.bincount((target * k + logits.argmax(1)).flatten(), minlength=k * k).reshape(k, k)
+        self.add_conf(conf.cpu().numpy(), loss, target.shape[0])
 
     def add_tracking(self, out, y, loss, threshold=0.5):
         presence, disp, weight = y
@@ -203,15 +220,30 @@ class Counts:
         self.disp_n += int(weight.sum())
 
     def result(self):
-        total = self.tp + self.fp + self.tn + self.fn
+        """Accuracy over all the pixels; precision, recall and IoU of the
+        object, or with several classes their mean over the classes seen
+        (in the truth or the prediction), and the IoU of each class."""
+        conf = self.conf if self.conf is not None else np.zeros((2, 2), np.int64)
         extra = {"disp_err": self.disp_err / self.disp_n} if self.disp_n else {}
+        prec, rec, iou, per = [], [], [], []
+        for c in range(1, conf.shape[0]):
+            tp = int(conf[c, c])
+            fp, fn = int(conf[:, c].sum()) - tp, int(conf[c, :].sum()) - tp
+            if tp + fp + fn == 0:
+                per.append(None)
+                continue
+            # no positive prediction at all: precision undefined, shown as 0
+            prec.append(tp / (tp + fp) if tp + fp else 0.0)
+            rec.append(tp / (tp + fn) if tp + fn else 0.0)
+            iou.append(tp / (tp + fp + fn))
+            per.append(iou[-1])
+        mean = lambda v: float(np.mean(v)) if v else 0.0
+        if conf.shape[0] > 2:
+            extra["class_iou"] = per
         return extra | {
             "loss": self.loss / max(self.n, 1),
-            "accuracy": (self.tp + self.tn) / max(total, 1),
-            # no positive prediction at all: precision undefined, shown as 0
-            "precision": self.tp / (self.tp + self.fp) if (self.tp + self.fp) else 0.0,
-            "recall": self.tp / (self.tp + self.fn) if (self.tp + self.fn) else 0.0,
-            "iou": self.tp / (self.tp + self.fp + self.fn) if (self.tp + self.fp + self.fn) else 0.0,
+            "accuracy": int(np.trace(conf)) / max(int(conf.sum()), 1),
+            "precision": mean(prec), "recall": mean(rec), "iou": mean(iou),
         }
 
 
@@ -314,6 +346,8 @@ class Trainer:
         else:
             val, train = names, names
         cfg["in_channels"] = storage.channels_of(ds_dir) or 3
+        if not tracking:
+            cfg["classes"] = storage.read_classes(ds_dir)
         if tracking:
             cfg["frames"] = int(np.load(storage.labels_path(ds_dir, names[0]), mmap_mode="r").shape[0])
             if cfg["frames"] != cfg["in_channels"]:
@@ -381,18 +415,21 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
     torch.manual_seed(cfg.get("seed", 0))
     tracking = cfg.get("task") == "tracking"
     T = cfg.get("frames", 0)
+    nc = 1 if tracking else len(cfg.get("classes") or [0])
     # tracking: dates t - 1, t, t + 1 in; presence at t, dx, dy out
     n_in = 3 if tracking else cfg.get("in_channels", 3)
+    n_out = 3 if tracking else (1 if nc == 1 else nc + 1)
     if cfg.get("init_model"):
-        model = init_torch_model(cfg, n_in, 3 if tracking else 1).to(device)
+        model = init_torch_model(cfg, n_in, n_out).to(device)
     else:
-        model = UNet(in_channels=n_in, out_channels=3 if tracking else 1,
-                     base=cfg["base"], depth=cfg["depth"]).to(device)
-    to_t = tracks_to_tensors if tracking else to_tensors
+        model = UNet(in_channels=n_in, out_channels=n_out, base=cfg["base"], depth=cfg["depth"]).to(device)
+    to_t = tracks_to_tensors if tracking else (lambda pairs: to_tensors(pairs, nc))
 
     def loss_fn(out, y):
         if tracking:
             return tracking_loss(out, y)
+        if nc > 1:
+            return multiclass_loss(out, y)
         return F.binary_cross_entropy_with_logits(out, y) + dice_loss(out, y)
 
     def count(c, out, y, loss):
@@ -409,6 +446,7 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
                 message=(f"{len(train) // T} training images, {len(val) // T} validation images ({T} dates each)"
                          if tracking else f"{len(train)} training images, {len(val)} validation images")
                         + (f", {cfg['in_channels']} channels" if cfg.get("in_channels", 3) != 3 and not tracking else "")
+                        + (f", {nc} classes" if nc > 1 else "")
                         + (" · U-Net tracking, a window of 3 dates" if tracking else ""))
     out_path = storage.MODELS / f"{cfg['model_name']}.pt"
 
@@ -416,7 +454,7 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
         ckpt = {
             "format": "models_creator.unet.v1",
             "config": dict(model.config, **({"task": "tracking", "frames": T, "window": 3, "disp_scale": DISP_SCALE}
-                                            if tracking else {})),
+                                            if tracking else {"classes": cfg["classes"]})),
             "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
             "meta": trainer.meta(cfg, best, history),
         }
@@ -500,9 +538,11 @@ def init_torch_model(cfg, n_in: int, n_out: int):
         raise RuntimeError(f"{cfg['init_model']} is not a U-Net of this application ({e})")
     c = model.config
     if c["in_channels"] != n_in or c["out_channels"] != n_out:
+        outs = lambda n: "one class" if n == 1 else f"{n - 1} classes"
         raise RuntimeError(f"{cfg['init_model']} takes {c['in_channels']} channel(s), the images of this dataset "
                            f"have {n_in}" if c["in_channels"] != n_in else
-                           f"{cfg['init_model']} gives {c['out_channels']} output(s), this training {n_out}")
+                           f"{cfg['init_model']} gives {c['out_channels']} output(s), this training {n_out}" if tracking
+                           else f"{cfg['init_model']} gives {outs(c['out_channels'])}, the dataset has {outs(n_out)}")
     cfg["base"], cfg["depth"] = c["base"], c["depth"]
     return model
 

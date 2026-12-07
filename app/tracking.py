@@ -92,7 +92,7 @@ def _ch_masks(d: Path, item: str) -> list:
     from skimage.filters import threshold_otsu
     chans = np.load(d / "imgs" / f"{item}.npy")
     png = d / "masks" / f"{item}.png"
-    roi = np.asarray(Image.open(png).convert("L")) > 127 if png.exists() else None
+    roi = np.asarray(Image.open(png).convert("L")) > 0 if png.exists() else None
     if roi is not None and (not roi.any() or roi.shape != chans.shape[1:]):
         roi = None
     out = []
@@ -191,7 +191,7 @@ def _result_dir(kind: str, sid: str) -> Path:
 
 def _load_mask(kind: str, d: Path, name: str, cls: int) -> np.ndarray:
     if kind in ("inf2d", "ds2d"):
-        return np.asarray(Image.open(d / "masks" / f"{name}.png").convert("L")) > 127
+        return np.asarray(Image.open(d / "masks" / f"{name}.png").convert("L")) > 0
     lab = np.load(d / "labels" / f"{name}.npy")
     return lab == cls if cls else lab > 0
 

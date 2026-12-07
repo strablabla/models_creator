@@ -42,7 +42,8 @@
   <div class="drop big" id="data-drop">
     <div class="drop-title">Drop a folder here</div>
     <div class="muted mode-2d">It should contain <b>imgs/</b> and <b>masks/</b>, or images only
-      (black masks will be created).<br>Images are resized to 512×512.</div>
+      (black masks will be created).<br>Images are resized to 512×512.<br>Masks: 0 = background; 0/255 masks give
+      one class, values 1…20 or colors give a class each.</div>
     <div class="muted mode-3d hidden">Volumes: <b>multi-page TIFF</b> files, or <b>one folder of 2D slices per volume</b>
       (PNG, TIFF…, in name order).<br>Put them in <b>imgs/</b> and their labels in <b>masks/</b> (same names, or
       name_mask…), or drop volumes only (empty labels).<br>Labels: 0 = background, each other value is a class
@@ -66,6 +67,12 @@
       </div>
       <div id="an-count" class="muted small"></div>
       <div id="an-list" class="thumbs"></div>
+      <div class="classes-box">
+        <div class="row"><b class="small">Classes</b><span class="spacer"></span>
+          <button id="an-add-class" class="small" title="Add a class: the masks then hold one class per pixel">+ Class</button></div>
+        <div id="an-classes" class="classes"></div>
+        <label class="small" title="The brush paints only background (and its own class): other classes are kept"><input type="checkbox" id="an-protect"> keep other classes</label>
+      </div>
       <div class="drop small-drop" id="an-drop">+ Drop images</div>
     </aside>
 
@@ -82,7 +89,6 @@
         <div class="group">
           <label title="Brush size ([ and ])">Size <input type="range" id="brush-size" min="1" max="120" value="20"><span id="brush-size-v">20</span></label>
           <label>Opacity <input type="range" id="mask-opacity" min="0" max="100" value="50"></label>
-          <input type="color" id="mask-color" value="#ff2d55" title="Mask color">
           <label title="Show the mask (H)"><input type="checkbox" id="mask-visible" checked> mask</label>
           <label title="Outline only (O)"><input type="checkbox" id="mask-outline"> outline</label>
         </div>

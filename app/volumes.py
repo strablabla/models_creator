@@ -31,8 +31,7 @@ VOLUMES.mkdir(parents=True, exist_ok=True)
 TIFF_EXTS = {".tif", ".tiff"}
 MAX_VOXELS = 1_000_000_000  # what a browser tab can still hold and draw
 MAX_CLASSES = 254           # labels are uint8; nnU-Net may add an "ignore" label after them
-PALETTE = ["#ff2d55", "#00e0ff", "#ffd23f", "#3ccf91", "#b36bff", "#ff8a00", "#4c8dff",
-           "#ff5cf0", "#a8e10c", "#00b3a4", "#ff6b6b", "#c9a227"]
+PALETTE = storage.PALETTE
 
 
 def default_class(i: int) -> dict:
