@@ -65,6 +65,11 @@ others to test a model trained on `levures` (`make_levures.py 12
 data_examples/levures_test_12imgs 12`), and `data_examples/levures_classes/` the same 10
 images as `levures` with 2 classes, 1 = cell and 2 = bud (`make_levures.py 10
 data_examples/levures_classes 2026 classes`).
+`data_examples/yeast_classes_10imgs_training/` holds 10 images of yeast whose cells partly
+overlap, with 6 classes that keep them apart: 1, 2, 3 for the cells and 4, 5, 6 for the
+buds, two cells (or two buds) that touch or overlap never having the same class, so that
+each one is found again as a connected component of its class; the object on top takes the
+pixels where they overlap (`data_examples/make_levures_6classes.py [count] [folder] [seed]`).
 `data_examples/levures_timelapse/` is a timelapse of yeast growing on glucose: 21 images,
 one every 6 min for 2 hours, from 3 cells to 6 cells and 3 buds. The cells follow a model of
 the budding cycle in rich medium at 30 °C (doubling in about 90 min, G1 ended by size,
