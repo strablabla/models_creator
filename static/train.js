@@ -105,11 +105,12 @@
     $('#tr-status').innerHTML = line;
     const prog = $('#tr-progress');
     if (s.epochs && (!nn || s.batches)) {
-      const doneBatches = ((s.epoch || 1) - 1) * (s.batches || 1) + (s.batch || 0);
-      const total = s.epochs * (s.batches || 1);
+      const e0 = s.epoch0 || 0;  // a continued training: the epochs before it
+      const doneBatches = Math.max(0, (s.epoch || 1) - 1 - e0) * (s.batches || 1) + (s.batch || 0);
+      const total = (s.epochs - e0) * (s.batches || 1);
       let txt = nn && s.phase !== 'training' && s.phase !== 'done' && !h.length
         ? 'Preparing (nnU-Net plans and preprocesses the volumes)…'
-        : `Epoch ${s.epoch || 0} / ${s.epochs} · ${nn ? 'iteration' : 'batch'} ${s.batch || 0} / ${s.batches || '?'}`;
+        : `Epoch ${s.epoch || 0} / ${s.epochs}${s.epoch0 ? ` (continued from epoch ${s.epoch0})` : ''} · ${nn ? 'iteration' : 'batch'} ${s.batch || 0} / ${s.batches || '?'}`;
       if (s.batch_loss != null && running) txt += ` · batch loss ${s.batch_loss.toFixed(4)}`;
       if (running && nn && h.length) {
         const sec = h.slice(-5).reduce((a, r) => a + r.seconds, 0) / Math.min(5, h.length);
@@ -130,7 +131,7 @@
         metric('Loss (val)', fmtNum(last.val.loss), `train ${fmtNum(last.train.loss, 3)}`),
         metric('Pseudo Dice (val)', fmtPct(last.val.dice), `EMA ${fmtPct(last.val.ema_dice)}`),
         ...last.val.per_class.slice(0, 6).map((d, k) => metric(`Dice ${escapeHtml(classes[k]?.name || 'class ' + (k + 1))}`, fmtPct(d))),
-        b ? metric('Best epoch', b.epoch, `EMA Dice ${fmtPct(b.val.ema_dice)}`) : '',
+        b ? metric('Best epoch', b.epoch, `EMA Dice ${fmtPct(b.val.ema_dice)}${b.elapsed != null ? ` · after ${fmtDuration(b.elapsed)}` : ''}`) : '',
         v && v.dice != null ? metric('Validation Dice', fmtPct(v.dice), 'whole volumes') : '',
       ].join('') : '';
     } else {
@@ -142,10 +143,14 @@
         ...(last.val.class_iou || []).slice(0, 8).map((v, k) => metric(`IoU ${escapeHtml(s.config.classes?.[k]?.name || 'class ' + (k + 1))}`,
           v == null ? '–' : fmtPct(v), last.train.class_iou?.[k] == null ? '' : `train ${fmtPct(last.train.class_iou[k])}`)),
         last.val.disp_err != null ? metric('Displacement error (val)', `${last.val.disp_err.toFixed(2)} px`, `train ${last.train.disp_err.toFixed(2)} px`) : '',
-        b ? metric('Best epoch', b.epoch, `val loss ${fmtNum(b.val.loss, 3)}`) : '',
+        b ? metric('Best epoch', b.epoch, `val loss ${fmtNum(b.val.loss, 3)}${b.elapsed != null ? ` · after ${fmtDuration(b.elapsed)}` : ''}`) : '',
       ].join('') : '';
     }
     renderCharts(s);
+    // a 2D model just trained can be trained further
+    const canGoOn = !running && !nn && s.config && s.best && (s.state === 'done' || s.state === 'stopped');
+    $('#tr-continue-box').classList.toggle('hidden', !canGoOn);
+    lastConfig = canGoOn ? s.config : null;
     const log = $('#tr-log');
     log.classList.toggle('hidden', !(nn && s.log && s.log.length));
     if (nn && s.log) {
@@ -168,6 +173,30 @@
       polling = setTimeout(poll, 3000);
     }
   }
+
+  // ---------- continuing a training ----------
+  // Fills the form to start from the model under its own name: the server then
+  // goes on with its epochs, curves and time, and keeps it unless an epoch is better.
+  let lastConfig = null;
+  function continueFrom(name, c) {
+    c = c || {};
+    const sel = $('#tr-dataset'), v = '2d:' + (c.dataset || '');
+    if (![...sel.options].some(o => o.value === v)) { toast(`The dataset "${c.dataset}" of ${name} is not there any more`, true); return; }
+    sel.value = v;
+    if (c.task) $('#tr-task').value = c.task;
+    updateForm();
+    $('#tr-init').value = name;
+    if ($('#tr-init').value !== name) { toast(`${name} cannot start a training on "${c.dataset}" (channels or classes differ)`, true); return; }
+    $('#tr-name').value = name;
+    for (const k of ['epochs', 'batch_size', 'lr', 'val_split']) if (c[k] != null && form.elements[k]) form.elements[k].value = c[k];
+    for (const k of ['augment', 'only_annotated', 'skip_to_review']) if (c[k] != null && form.elements[k]) form.elements[k].checked = !!c[k];
+    renderInit();
+    renderFramework();
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('#tr-epochs').focus();
+    $('#tr-epochs').select();
+  }
+  $('#tr-continue').addEventListener('click', () => { if (lastConfig) continueFrom(lastConfig.model_name, lastConfig); });
 
   // ---------- form ----------
   function selected() {
@@ -200,7 +229,8 @@
       if (m.framework === 'nnunet' || !m.config) return false;
       if ((m.config.task === 'tracking') !== tk) return false;
       if (tk) return m.framework === 'pytorch';
-      return (m.config.in_channels || 3) === ((d && d.channels) || 3) && (m.config.out_channels || 1) === 1;
+      const nc = (d && d.classes && d.classes.length) || 1;
+      return (m.config.in_channels || 3) === ((d && d.channels) || 3) && (m.config.out_channels || 1) === (nc === 1 ? 1 : nc + 1);
     });
   }
 
@@ -226,7 +256,13 @@
     }
     const note = $('#tr-init-note');
     note.classList.toggle('hidden', !m);
-    if (m) {
+    const goOn = m && !is3d && m.name === $('#tr-name').value.trim();
+    if (goOn) {
+      note.innerHTML = `<b>Continues ${escapeHtml(m.name)}</b>${m.best ? ` (best epoch ${m.best.epoch}${m.total_seconds ? `, ${fmtDuration(m.total_seconds)} of training` : ''})` : ''}: ` +
+        'from its weights, for the epochs given here, its epoch numbers, curves and time going on. ' +
+        'It is replaced only by an epoch better than its best one (validation loss); otherwise it stays as it is. ' +
+        'Change the model name to keep it and make a new one instead.';
+    } else if (m) {
       note.innerHTML = `Starts from the weights of <b>${escapeHtml(m.name)}</b> and trains them further on ` +
         `"${escapeHtml(name)}": ${is3d ? 'same configuration and plans (patch, spacing, normalization) as this model' :
           `same network (${m.config.base} base filters, depth ${m.config.depth})`}, framework ${FRAMEWORK_NAMES[m.framework]}. ` +
@@ -238,6 +274,7 @@
     $('#tr-review-n').textContent = d && d.to_review ? `(${d.to_review} in this dataset)` : '(none in this dataset)';
   }
   $('#tr-init').addEventListener('change', () => { renderInit(); renderFramework(); });
+  $('#tr-name').addEventListener('input', () => renderInit());
   $('#tr-task').addEventListener('change', renderInit);
   bus.on('models', () => renderInit());
 
@@ -302,7 +339,8 @@
     $('#tr-msg').textContent = '';
     if (!cfg.dataset) { $('#tr-msg').textContent = 'Choose a dataset.'; return; }
     const existing = MODELS.some(m => m.name === cfg.model_name);
-    if (existing && !(await askConfirm('The training saves its best model under this name, in place of the one there.',
+    const goOn = !is3d && cfg.init_model === cfg.model_name;  // continued: replaced only by a better epoch
+    if (existing && !goOn && !(await askConfirm('The training saves its best model under this name, in place of the one there.',
       { title: `The model "${cfg.model_name}" exists. Replace it?`, ok: 'Replace', danger: true }))) return;
     try {
       await api('/api/train', { method: 'POST', json: cfg });
@@ -361,12 +399,20 @@
       return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}" · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}${m.size_mb} MB
           <br>${c.configuration || ''}${c.patch_size ? `, patch ${c.patch_size.join('×')}` : ''}${c.folds > 1 ? `, ${c.folds} folds` : ''}${cls ? ` · ${escapeHtml(cls)}` : ''}
           ${m.init_model ? `<br>started from "${escapeHtml(m.init_model)}"` : ''}</div>
-        ${b ? `<div class="small">epoch ${b.epoch} · EMA pseudo Dice ${fmtPct(b.val.ema_dice)}${m.validation && m.validation.dice != null ? ` · validation Dice ${fmtPct(m.validation.dice)}` : ''}</div>` : ''}`;
+        ${b ? `<div class="small">epoch ${b.epoch} · EMA pseudo Dice ${fmtPct(b.val.ema_dice)}${m.validation && m.validation.dice != null ? ` · validation Dice ${fmtPct(m.validation.dice)}` : ''}</div>` : ''}
+        ${trained(m)}`;
     }
     return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}" · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}${m.size_mb} MB
           ${m.config ? `<br>${m.config.task === 'tracking' ? `<b>tracking</b>, ${m.config.frames} dates · ` : ''}${m.config.base} base filters, depth ${m.config.depth}${m.config.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} channels in` : ''}` : ''}
           ${m.init_model ? `<br>started from "${escapeHtml(m.init_model)}"` : ''}</div>
-        ${b ? `<div class="small">epoch ${b.epoch} · loss ${fmtNum(b.val.loss, 3)} · acc ${fmtPct(b.val.accuracy)} · ${b.val.disp_err != null ? `move error ${b.val.disp_err.toFixed(2)} px` : `recall ${fmtPct(b.val.recall)}`}</div>` : ''}`;
+        ${b ? `<div class="small">epoch ${b.epoch} · loss ${fmtNum(b.val.loss, 3)} · acc ${fmtPct(b.val.accuracy)} · ${b.val.disp_err != null ? `move error ${b.val.disp_err.toFixed(2)} px` : `recall ${fmtPct(b.val.recall)}`}</div>` : ''}
+        ${trained(m)}`;
+  }
+
+  function trained(m) {
+    if (!m.total_seconds) return '';
+    const b = m.best;
+    return `<div class="muted small">trained ${fmtDuration(m.total_seconds)}${b && b.elapsed != null ? ` · best model after ${fmtDuration(b.elapsed)}` : ''}</div>`;
   }
 
   async function refreshModels() {
@@ -383,6 +429,8 @@
         ${modelDetails(m)}
         <div class="row">
           <button class="primary" data-a="test">Test</button>
+          ${m.framework !== 'nnunet' && m.dataset && m.config
+            ? '<button data-a="continue" title="Train it further, from where it is: its epochs, curves and time go on">Continue</button>' : ''}
           <a class="btn" href="/api/models/${enc(m.name)}/download" title="${m.framework === 'nnunet' ? 'A zip of the nnU-Net model folder' : ''}">Download</a>
           <span class="spacer"></span>
           <button class="danger" data-a="del">Delete</button>
@@ -393,6 +441,7 @@
       c.addEventListener('click', async e => {
         const a = e.target.dataset.a;
         if (a === 'test') { showTab('infer'); bus.emit('use-model', m.name); }
+        if (a === 'continue') continueFrom(m.name, Object.assign({ dataset: m.dataset }, m.train_config || {}));
         if (a === 'del' && await askConfirm('Its file is deleted from the disk. This cannot be undone.',
           { title: `Delete the model "${m.name}"?`, ok: 'Delete', danger: true })) {
           await api(`/api/models/${enc(m.name)}`, { method: 'DELETE' });

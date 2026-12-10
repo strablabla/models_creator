@@ -177,7 +177,8 @@ def train(trainer, cfg, train_names, val_names, batch, rng):
         storage.model_meta_path(cfg["model_name"]).write_text(json.dumps(meta), encoding="utf-8")
         storage.remove_other_model_files(cfg["model_name"], keep=out_path)
 
-    for epoch in range(1, cfg["epochs"] + 1):
+    e0 = trainer.status.get("epoch0", 0)
+    for epoch in range(e0 + 1, e0 + cfg["epochs"] + 1):
         rng.shuffle(train_names)
         tr = Counts()
         for b in range(batches):

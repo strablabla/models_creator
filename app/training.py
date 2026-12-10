@@ -284,14 +284,29 @@ class Trainer:
                 raise ValueError(f"No 3D dataset named {cfg['dataset']!r}")
             if cfg.get("configuration") not in nnunet_backend.CONFIGURATIONS:
                 raise ValueError(f"configuration must be one of {', '.join(nnunet_backend.CONFIGURATIONS)}")
+        # continuing a 2D model (starting from it, under its own name): its
+        # epochs, curves, best epoch and time go on; it is replaced only by a
+        # better epoch (validation loss)
+        prev = {}
+        cfg["continue"] = bool(cfg.get("init_model") and cfg["init_model"] == cfg["model_name"]
+                               and cfg["framework"] != "nnunet")
+        if cfg["continue"]:
+            prev = previous_meta(cfg["model_name"])
+            # the model it was started from at first, if any (the card says so)
+            tc = prev.get("train_config") or {}
+            first = tc.get("started_from") if tc.get("continue") else tc.get("init_model")
+            cfg["started_from"] = first if first != cfg["model_name"] else None
+        history = list(prev.get("history") or [])
+        epoch0 = history[-1]["epoch"] if history else 0
         self.stop_flag.clear()
         self.status = {
             "state": "starting",
             "message": {"tensorflow": "Loading TensorFlow…", "nnunet": "Preparing the nnU-Net dataset…"}.get(
                 cfg["framework"], "Preparing…"),
-            "history": [], "config": cfg,
-            "epoch": 0, "epochs": cfg["epochs"], "batch": 0, "batches": 0,
-            "batch_loss": None, "started": time.time(), "best": None,
+            "history": history, "config": cfg,
+            "epoch": epoch0, "epochs": epoch0 + cfg["epochs"], "epoch0": epoch0, "batch": 0, "batches": 0,
+            "batch_loss": None, "started": time.time(), "ended": None, "best": prev.get("best") if history else None,
+            "prev_seconds": storage.training_seconds(prev) or 0.0,
         }
         self.thread = threading.Thread(target=self._run, args=(cfg,), daemon=True)
         self.thread.start()
@@ -305,11 +320,28 @@ class Trainer:
     def stopping(self):
         return self.stop_flag.is_set()
 
+    def elapsed(self) -> float:
+        """Training time so far, with that of the training continued."""
+        s = self.status
+        return s.get("prev_seconds", 0) + (s.get("ended") or time.time()) - s["started"]
+
     def _run(self, cfg):
         try:
             self._train(cfg)
         except Exception as e:  # shown in the page
             self.set(state="error", message=f"Error: {e}")
+        self.set(ended=time.time())
+        best = self.status.get("best")
+        if self.status["state"] in ("done", "stopped") and best:
+            total = self.elapsed()
+            if cfg["framework"] != "nnunet":
+                try:
+                    finish_meta(cfg, list(self.status["history"]), total)
+                except Exception:
+                    pass
+            reached = f", reached after {fmt_duration(best['elapsed'])}" if best.get("elapsed") is not None else ""
+            self.set(message=f"{self.status['message']} · {fmt_duration(total)} of training"
+                             f"{' in all' if self.status.get('prev_seconds') else ''} (best model at epoch {best['epoch']}{reached})")
 
     def _train(self, cfg):
         if cfg["framework"] == "nnunet":
@@ -386,13 +418,19 @@ class Trainer:
         if best is None:
             self.set(state="stopped", message="Stopped before the end of the first epoch: no model saved")
             return
+        word = "Stopped" if self.stopping else "Done"
+        if cfg.get("continue") and best["epoch"] <= self.status["epoch0"]:
+            self.set(state="stopped" if self.stopping else "done",
+                     message=f"{word}: no epoch better than epoch {best['epoch']} (validation loss "
+                             f"{best['val']['loss']:.4f}): {out_path.name} is kept as it was")
+            return
         self.set(state="stopped" if self.stopping else "done",
-                 message=(f"{'Stopped' if self.stopping else 'Done'}: best model (epoch {best['epoch']}) "
-                          f"saved as {out_path.name}"))
+                 message=f"{word}: best model (epoch {best['epoch']}) saved as {out_path.name}")
 
     def end_epoch(self, epoch, tr, va, lr, save):
         """Record an epoch; save(best_row, history) is called when it is the best so far."""
-        row = {"epoch": epoch, "train": tr.result(), "val": va.result(), "lr": lr, "time": time.time()}
+        row = {"epoch": epoch, "train": tr.result(), "val": va.result(), "lr": lr, "time": time.time(),
+               "elapsed": self.elapsed()}
         with self.lock:
             self.status["history"].append(row)
             history = list(self.status["history"])
@@ -405,8 +443,45 @@ class Trainer:
         return {
             "framework": cfg["framework"], "dataset": cfg["dataset"], "epoch": best["epoch"],
             "train_config": cfg, "best": best, "history": history, "size": storage.SIZE,
-            "date": datetime.now().isoformat(timespec="seconds"),
+            "date": datetime.now().isoformat(timespec="seconds"), "total_seconds": self.elapsed(),
         }
+
+
+def fmt_duration(sec: float) -> str:
+    sec = int(round(sec))
+    h, m, s = sec // 3600, sec % 3600 // 60, sec % 60
+    return f"{h} h {m:02d} min" if h else f"{m} min {s:02d} s" if m else f"{s} s"
+
+
+def previous_meta(name: str) -> dict:
+    """The training record of a 2D model (PyTorch checkpoint or Keras JSON)."""
+    import json
+    path = storage.model_path(name)
+    if path.suffix in (".keras", ".h5"):
+        try:
+            return json.loads(storage.model_meta_path(name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+    obj = torch.load(str(path), map_location="cpu", weights_only=True)
+    return (obj.get("meta") or {}) if isinstance(obj, dict) else {}
+
+
+def finish_meta(cfg, history, total):
+    """At the end of a training: the whole history (also the epochs after
+    the best one) and the whole time, in the record of the model saved."""
+    import json
+    path = storage.model_path(cfg["model_name"])
+    if path.suffix in (".keras", ".h5"):
+        mp = storage.model_meta_path(cfg["model_name"])
+        meta = json.loads(mp.read_text(encoding="utf-8"))
+        meta.update(history=history, total_seconds=total)
+        mp.write_text(json.dumps(meta), encoding="utf-8")
+        return
+    obj = torch.load(str(path), map_location="cpu", weights_only=True)
+    obj.setdefault("meta", {}).update(history=history, total_seconds=total)
+    tmp = path.with_suffix(".tmp")
+    torch.save(obj, tmp)
+    tmp.replace(path)
 
 
 def _train_torch(trainer, cfg, train, val, batch, rng):
@@ -463,7 +538,8 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
         tmp.replace(out_path)
         storage.remove_other_model_files(cfg["model_name"], keep=out_path)
 
-    for epoch in range(1, cfg["epochs"] + 1):
+    e0 = trainer.status.get("epoch0", 0)
+    for epoch in range(e0 + 1, e0 + cfg["epochs"] + 1):
         model.train()
         rng.shuffle(train)
         tr = Counts()

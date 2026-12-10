@@ -590,6 +590,18 @@ def rename_dataset(name: str, new: str):
     src.rename(dst)
 
 
+def training_seconds(meta: dict):
+    """The training time of a model: recorded, or for one trained before it
+    was, estimated from the times of its epochs (the first one counted as
+    long as the others)."""
+    if meta.get("total_seconds"):
+        return float(meta["total_seconds"])
+    times = [r.get("time") for r in meta.get("history") or [] if r.get("time")]
+    if len(times) >= 2:
+        return (times[-1] - times[0]) * len(times) / (len(times) - 1)
+    return None
+
+
 # ---------------- model files ----------------
 # PyTorch models: <name>.pt (or .pth); TensorFlow / Keras: <name>.keras (or .h5)
 # with their training information beside them in <name>.json; nnU-Net (3D):
