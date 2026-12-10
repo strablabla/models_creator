@@ -218,22 +218,44 @@ def objects(mask: np.ndarray, groups: list, n_classes: int = None, min_size: int
     return out
 
 
+def _boxes(masks: list):
+    """The pixels (flat indices, sorted) and bounding box of each mask."""
+    idx, box = [], np.zeros((len(masks), 4), int)
+    for k, m in enumerate(masks):
+        m = np.asarray(m, bool)
+        f = np.flatnonzero(m)
+        idx.append(f)
+        if f.size:
+            r, c = np.divmod(f, m.shape[-1])
+            box[k] = r.min(), r.max(), c.min(), c.max()
+        else:
+            box[k] = 1, 0, 1, 0  # empty: overlaps nothing
+    return idx, box
+
+
 def match(pred: list, truth: list):
     """Objects found: greedy matching by IoU > 0.5 of the predicted masks with
-    the true ones. Returns (tp, fp, fn, IoUs of the matches)."""
-    used, ious = set(), []
-    for t in truth:
+    the true ones (each true object, in turn, takes the free predicted one it
+    overlaps most). Returns (tp, fp, fn, IoUs of the matches). Only objects
+    whose boxes overlap are compared, on their pixels: hundreds of objects
+    (a confluent image) take a fraction of a second."""
+    if not pred or not truth:
+        return 0, len(pred), len(truth), []
+    pi, pb = _boxes(pred)
+    ti, tb = _boxes(truth)
+    free = np.ones(len(pred), bool)
+    ious = []
+    for t, (r0, r1, c0, c1) in zip(ti, tb):
+        near = np.flatnonzero(free & (pb[:, 0] <= r1) & (pb[:, 1] >= r0) & (pb[:, 2] <= c1) & (pb[:, 3] >= c0))
         best, bj = 0.0, None
-        for j, p in enumerate(pred):
-            if j in used:
-                continue
-            inter = np.logical_and(t, p).sum()
+        for j in near:
+            inter = np.intersect1d(t, pi[j], assume_unique=True).size
             if inter:
-                iou = inter / np.logical_or(t, p).sum()
+                iou = inter / (t.size + pi[j].size - inter)
                 if iou > best:
                     best, bj = iou, j
         if best > 0.5:
-            used.add(bj)
+            free[bj] = False
             ious.append(best)
     return len(ious), len(pred) - len(ious), len(truth) - len(ious), ious
 
