@@ -128,6 +128,39 @@ def model_summary(path: Path):
     return out
 
 
+def model_history(name: str) -> dict:
+    """The record of a saved model's training: its epochs (training and
+    validation metrics), its best one (the weights kept) and its settings,
+    to show its curves again."""
+    path = storage.model_path(name)
+    if path.is_dir():  # nnU-Net
+        from . import nnunet_backend
+        meta = nnunet_backend.read_model_meta(path)
+        cfg = dict(meta.get("train_config") or {}, framework="nnunet")
+        cfg.setdefault("configuration", meta.get("configuration"))
+        model_cfg = {}
+    elif path.suffix in (".keras", ".h5"):
+        try:
+            meta = json.loads(storage.model_meta_path(path.stem).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        model_cfg = meta.get("config") or {}
+        cfg = dict(meta.get("train_config") or {}, framework="tensorflow")
+    else:
+        obj = torch.load(str(path), map_location="cpu", weights_only=True)
+        meta = obj.get("meta", {}) if isinstance(obj, dict) else {}
+        model_cfg = (obj.get("config") if isinstance(obj, dict) else None) or {}
+        cfg = dict(meta.get("train_config") or {}, framework="pytorch")
+    for k in ("classes", "overlap", "groups", "task"):
+        if model_cfg.get(k) is not None:
+            cfg.setdefault(k, model_cfg[k])
+    cfg["model_name"] = path.stem if not path.is_dir() else name
+    cfg.setdefault("dataset", meta.get("dataset"))
+    return {"name": cfg["model_name"], "config": cfg, "history": meta.get("history") or [],
+            "best": meta.get("best"), "total_seconds": storage.training_seconds(meta),
+            "validation": meta.get("validation"), "date": meta.get("date")}
+
+
 def mask_image(mask: np.ndarray) -> Image.Image:
     """A prediction as a PNG: 0 / 255 for a bool mask, the class numbers
     (0..N) for classes."""

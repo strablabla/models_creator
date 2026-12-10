@@ -433,6 +433,12 @@ async def upload_model(file: UploadFile = File(...)):
     return {"name": stem, "kind": info_.get("kind"), "framework": info_.get("framework")}
 
 
+@app.get("/api/models/{name}/history")
+def model_history(name: str):
+    """A saved model's training: its epochs, best one and settings."""
+    return _guard(inference.model_history, name)
+
+
 @app.get("/api/models/{name}/download")
 def download_model(name: str):
     p = _guard(storage.model_path, name)

@@ -5,7 +5,7 @@
   let polling = null, lastState = null;
 
   // series: [{values, color, label}]
-  function drawChart(canvas, series, { fixed01 = false } = {}) {
+  function drawChartAt(canvas, series, { fixed01 = false, mark = null } = {}) {
     const dpr = window.devicePixelRatio || 1;
     const W = canvas.clientWidth, H = canvas.clientHeight;
     if (!W) return;
@@ -40,6 +40,11 @@
     x.textAlign = 'center'; x.textBaseline = 'top';
     const stepE = Math.max(1, Math.ceil(n / 8));
     for (let i = 0; i < n; i += stepE) x.fillText(String(i + 1), px(i), H - B + 6);
+    if (mark != null && mark >= 0 && mark < n) {  // the best epoch (the weights kept)
+      x.strokeStyle = muted; x.lineWidth = 1; x.setLineDash([2, 3]);
+      x.beginPath(); x.moveTo(px(mark), T); x.lineTo(px(mark), H - B); x.stroke();
+      x.setLineDash([]);
+    }
     for (const s of series) {
       x.strokeStyle = s.color; x.fillStyle = s.color; x.lineWidth = 2;
       x.setLineDash(s.dash ? [5, 4] : []);
@@ -57,6 +62,8 @@
     const cTrain = css.getPropertyValue('--train'), cVal = css.getPropertyValue('--val');
     const pick = (split, key) => h.map(r => r[split][key]);
     const nn = s.config && s.config.framework === 'nnunet';
+    const mark = s.best ? h.findIndex(r => r.epoch === s.best.epoch) : -1;
+    const drawChart = (c, series, o = {}) => drawChartAt(c, series, { ...o, mark });
     drawChart($('#ch-loss'), [{ values: pick('train', 'loss'), color: cTrain }, { values: pick('val', 'loss'), color: cVal }]);
     if (nn) {
       $('#ch-accuracy-t').textContent = 'Pseudo Dice (validation)';
@@ -78,6 +85,7 @@
       else drawChart($('#ch-recall'), [{ values: pick('train', 'recall'), color: cTrain }, { values: pick('val', 'recall'), color: cVal }], { fixed01: true });
       $('#tr-legend').innerHTML = '<span class="sw train"></span> training <span class="sw val"></span> validation';
     }
+    if (mark >= 0) $('#tr-legend').insertAdjacentHTML('beforeend', ' <span class="sw best"></span> best epoch (the model kept)');
   }
 
   function escapeHtml(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
@@ -93,9 +101,16 @@
     $('#tr-start').disabled = running;
     $('#tr-stop').disabled = !running;
     const h = s.history || [];
-    const last = h[h.length - 1];
+    // a saved model: the metrics of its best epoch, the one whose weights it holds
+    const last = s.viewing ? (h.find(r => s.best && r.epoch === s.best.epoch) || h[h.length - 1]) : h[h.length - 1];
     let line = escapeHtml(s.message || '');
-    if (s.config) {
+    if (s.viewing) {
+      const c = s.config;
+      line = `<b>${escapeHtml(c.model_name)}</b> (saved model)${c.dataset ? ` on "${escapeHtml(c.dataset)}"` : ''} · ${FRAMEWORK_NAMES[c.framework] || ''}` +
+        `${s.date ? ' · ' + escapeHtml(s.date.replace('T', ' ')) : ''}<br>${h.length} epoch${h.length === 1 ? '' : 's'}` +
+        `${s.total_seconds ? `, ${fmtDuration(s.total_seconds)} of training` : ''}${s.best ? ` · the metrics of its best epoch, ${s.best.epoch}` : ''}` +
+        `${h.length ? '' : ' · no curves recorded for this model'} · <a href="#" id="tr-back">${running ? 'back to the training running' : 'close'}</a>`;
+    } else if (s.config) {
       const c = s.config;
       const what = nn ? `nnU-Net ${c.configuration}` : (s.params ? (s.params / 1e6).toFixed(2) + ' M parameters' : '');
       line = `<b>${escapeHtml(c.model_name)}</b> on "${escapeHtml(c.dataset)}" · ${escapeHtml(s.device || '')} · ${what}` +
@@ -103,8 +118,13 @@
     }
     if (!s.config) line = 'No training running.';
     $('#tr-status').innerHTML = line;
+    const back = $('#tr-back');
+    if (back) back.addEventListener('click', e => { e.preventDefault(); closeView(); });
     const prog = $('#tr-progress');
-    if (s.epochs && (!nn || s.batches)) {
+    prog.style.display = s.viewing ? 'none' : '';
+    if (s.viewing) {
+      setProgress(prog, 0, 1, '');
+    } else if (s.epochs && (!nn || s.batches)) {
       const e0 = s.epoch0 || 0;  // a continued training: the epochs before it
       const doneBatches = Math.max(0, (s.epoch || 1) - 1 - e0) * (s.batches || 1) + (s.batch || 0);
       const total = (s.epochs - e0) * (s.batches || 1);
@@ -150,7 +170,7 @@
     }
     renderCharts(s);
     // a 2D model just trained can be trained further
-    const canGoOn = !running && !nn && s.config && s.best && (s.state === 'done' || s.state === 'stopped');
+    const canGoOn = !s.viewing && !running && !nn && s.config && s.best && (s.state === 'done' || s.state === 'stopped');
     $('#tr-continue-box').classList.toggle('hidden', !canGoOn);
     lastConfig = canGoOn ? s.config : null;
     const log = $('#tr-log');
@@ -160,14 +180,42 @@
       pre.textContent = s.log.join('\n');
       if (atEnd) pre.scrollTop = pre.scrollHeight;
     }
+    if (s.viewing) return;
     if (lastState && lastState !== s.state && !running) refreshModels();
     lastState = s.state;
+  }
+
+  // ---------- the scores of a saved model ----------
+  // Its curves and metrics in the panel instead of those of the training, until closed.
+  let viewing = null;
+  async function showScores(name) {
+    try {
+      const m = await api(`/api/models/${enc(name)}/history`);
+      viewing = { ...m, viewing: true, state: 'saved' };
+    } catch (e) { toast(e.message, true); return; }
+    markViewed();
+    poll();
+    $('#tr-status').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function closeView() {
+    viewing = null;
+    markViewed();
+    poll();
+  }
+  function markViewed() {
+    for (const c of $$('#model-list .card')) c.classList.toggle('viewing', !!viewing && c.dataset.name === viewing.name);
   }
 
   async function poll() {
     try {
       const s = await api('/api/train/status');
-      renderStatus(s);
+      if (viewing) {
+        renderStatus({ ...viewing, state: s.state });
+        $('#tr-start').disabled = s.state === 'running' || s.state === 'starting';
+        $('#tr-stop').disabled = !(s.state === 'running' || s.state === 'starting');
+        if (lastState && lastState !== s.state && s.state !== 'running' && s.state !== 'starting') refreshModels();
+        lastState = s.state;
+      } else renderStatus(s);
       const running = s.state === 'running' || s.state === 'starting';
       clearTimeout(polling);
       if (currentTab === 'train' || running) polling = setTimeout(poll, running ? 1000 : 4000);
@@ -422,6 +470,8 @@
       { title: `The model "${cfg.model_name}" exists. Replace it?`, ok: 'Replace', danger: true }))) return;
     try {
       await api('/api/train', { method: 'POST', json: cfg });
+      viewing = null;
+      markViewed();
       poll();
     } catch (err) {
       $('#tr-msg').textContent = err.message;
@@ -483,7 +533,10 @@
     return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}" · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}${m.size_mb} MB
           ${m.config ? `<br>${m.config.task === 'tracking' ? `<b>tracking</b>, ${m.config.frames} dates · ` : ''}${m.config.base} base filters, depth ${m.config.depth}${m.config.classes && m.config.classes.length > 1 ? ` · ${m.config.classes.length} ${m.config.overlap ? 'overlapping ' : ''}classes` : ''}${m.config.groups ? `, interchangeable ${groupsText(m.config.groups)}` : ''}${m.config.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} channels in` : ''}` : ''}
           ${m.init_model ? `<br>started from "${escapeHtml(m.init_model)}"` : ''}</div>
-        ${b ? `<div class="small">epoch ${b.epoch} · loss ${fmtNum(b.val.loss, 3)} · acc ${fmtPct(b.val.accuracy)} · ${b.val.disp_err != null ? `move error ${b.val.disp_err.toFixed(2)} px` : `recall ${fmtPct(b.val.recall)}`}</div>` : ''}
+        ${b ? `<div class="small">best epoch ${b.epoch} · loss ${fmtNum(b.val.loss, 3)} · ${b.val.disp_err != null
+          ? `acc ${fmtPct(b.val.accuracy)} · move error ${b.val.disp_err.toFixed(2)} px`
+          : `${b.val.class_iou ? 'mean IoU' : 'IoU'} ${fmtPct(b.val.iou)}${b.val.objects_f1 != null
+            ? ` · objects ${b.val.objects_found} / ${b.val.objects} (F1 ${fmtPct(b.val.objects_f1)})` : ` · recall ${fmtPct(b.val.recall)}`}`}</div>` : ''}
         ${trained(m)}`;
   }
 
@@ -502,11 +555,13 @@
     for (const m of MODELS) {
       const c = document.createElement('div');
       c.className = 'card';
+      c.dataset.name = m.name;
       c.innerHTML = `
         <div class="title"></div>
         ${modelDetails(m)}
         <div class="row">
           <button class="primary" data-a="test">Test</button>
+          <button data-a="scores" title="Its curves and metrics, epoch by epoch, in the panel above">Scores</button>
           ${m.framework !== 'nnunet' && m.dataset && m.config
             ? '<button data-a="continue" title="Train it further, from where it is: its epochs, curves and time go on">Continue</button>' : ''}
           <a class="btn" href="/api/models/${enc(m.name)}/download" title="${m.framework === 'nnunet' ? 'A zip of the nnU-Net model folder' : ''}">Download</a>
@@ -519,6 +574,7 @@
       c.addEventListener('click', async e => {
         const a = e.target.dataset.a;
         if (a === 'test') { showTab('infer'); bus.emit('use-model', m.name); }
+        if (a === 'scores') showScores(m.name);
         if (a === 'continue') continueFrom(m.name, Object.assign({ dataset: m.dataset }, m.train_config || {}));
         if (a === 'del' && await askConfirm('Its file is deleted from the disk. This cannot be undone.',
           { title: `Delete the model "${m.name}"?`, ok: 'Delete', danger: true })) {
@@ -528,6 +584,8 @@
       });
       el.appendChild(c);
     }
+    if (viewing && !MODELS.some(m => m.name === viewing.name)) closeView();  // deleted
+    markViewed();
   }
   window.refreshModels = refreshModels;
   refreshModels();

@@ -271,6 +271,12 @@ on (epochs 31 to 60 after 30), and it is replaced only by an epoch better than i
 more epochs, and perhaps a smaller learning rate. Change the name to keep it and make a new
 model instead (that is "Start from" below).
 
+*Scores of a saved model*: each model card gives the validation metrics of its best epoch
+(the weights it holds): loss, IoU (mean IoU with classes), objects found and their F1 with
+interchangeable classes, the move error for tracking. **Scores** shows its curves again,
+epoch by epoch, in the panel above, with the best epoch marked (dotted line) and the metrics
+of that epoch, also while another training runs; **close** goes back to the training.
+
 ### Correcting predictions and training again
 
 1. **Inference**: predict new images with a model, then **→ Dataset** copies the images and
