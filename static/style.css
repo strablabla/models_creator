@@ -319,3 +319,5 @@ a { color: var(--accent); }
 .ui-dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .ui-dialog-buttons button { min-width: 84px; padding: 6px 14px; }
 button.danger-fill { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+.continue-box { gap: 10px; margin: 8px 0 4px; flex-wrap: wrap; justify-content: flex-start; }

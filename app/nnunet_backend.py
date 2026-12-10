@@ -132,6 +132,7 @@ def model_summary(d: Path) -> dict:
         "name": d.name[: -len(SUFFIX)], "file": d.name, "framework": "nnunet",
         "size_mb": round(size / 1e6, 1), "dataset": meta.get("dataset"), "date": meta.get("date"),
         "epoch": meta.get("epoch"), "best": meta.get("best"), "validation": meta.get("validation"),
+        "total_seconds": meta.get("total_seconds"),
         "config": {"configuration": cfg_name, "patch_size": conf.get("patch_size"),
                    "spacing": conf.get("spacing"), "folds": len(checkpoints(d))},
         "classes": class_list(d), "kind": "nnU-Net",
@@ -385,7 +386,7 @@ def train(trainer, cfg):
                 trainer.set(epoch=pr["epoch"], batch=pr["batch"], batches=pr["batches"],
                             **({"batch_loss": pr["loss"]} if pr.get("loss") is not None else {}))
             if "epoch" in ev:
-                row = ev["epoch"]
+                row = dict(ev["epoch"], elapsed=trainer.elapsed())
                 with trainer.lock:
                     trainer.status["history"].append(row)
                     history = list(trainer.status["history"])
@@ -412,6 +413,7 @@ def train(trainer, cfg):
     if dest.exists() and meta.get("best"):
         with trainer.lock:
             meta["history"] = list(trainer.status["history"])
+        meta["total_seconds"] = trainer.elapsed()
         for f in export_dir.glob("training_log*"):
             shutil.copy(f, dest)
         if (export_dir / "progress.png").exists():

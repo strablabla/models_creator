@@ -248,6 +248,10 @@
     <div class="panel grow">
       <div id="tr-status" class="status-line muted">No training running.</div>
       <div id="tr-progress" class="progress"><div class="bar"></div><span></span></div>
+      <div id="tr-continue-box" class="row continue-box hidden">
+        <button type="button" id="tr-continue" class="primary" title="Fills the form to train this model further: its epochs, curves and time go on, and it is replaced only by a better epoch">Continue this training…</button>
+        <span class="muted small">if it has not learnt enough: more epochs from where it is, without starting again</span>
+      </div>
       <div class="metrics" id="tr-metrics"></div>
       <div class="charts">
         <div class="chart"><h3>Loss</h3><canvas id="ch-loss"></canvas></div>

@@ -197,7 +197,17 @@ than 192 voxels on a side is first reduced). It shows; it does not edit.
 U-Net size. Loss, Accuracy and Recall, as well as IoU, are followed live for training and
 validation. Precision is computed too and kept in the model file. The best model (lowest
 validation loss) is saved after each epoch that improves it, so stopping a training keeps
-the best model so far.
+the best model so far. The message at the end gives the training time and when the best
+model was reached (the "Best epoch" box too); each model card gives them as well (for a
+model trained before this was recorded, an estimate from the times of its epochs).
+
+*Continuing a training* (2D): when a model has not learnt enough, **Continue this
+training…** under the curves (or **Continue** on its card) fills the form to train it
+further, from its own weights and under its own name: its epoch numbers, curves and time go
+on (epochs 31 to 60 after 30), and it is replaced only by an epoch better than its best one
+(validation loss), so a continuation that does not help leaves it as it was. Choose how many
+more epochs, and perhaps a smaller learning rate. Change the name to keep it and make a new
+model instead (that is "Start from" below).
 
 ### Correcting predictions and training again
 

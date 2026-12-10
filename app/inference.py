@@ -122,7 +122,7 @@ def model_summary(path: Path):
         meta = obj.get("meta", {}) if isinstance(obj, dict) else {}
         cfg = obj.get("config") if isinstance(obj, dict) else None
     out.update(dataset=meta.get("dataset"), date=meta.get("date"), epoch=meta.get("epoch"),
-               best=meta.get("best"), config=cfg, init_model=(meta.get("train_config") or {}).get("init_model"))
+               best=meta.get("best"), config=cfg, total_seconds=storage.training_seconds(meta), train_config=meta.get("train_config"), init_model=_started_from(meta.get("train_config") or {}))
     return out
 
 
@@ -141,6 +141,12 @@ def shares(mask: np.ndarray) -> dict:
         n = int(mask.max()) if mask.size else 0
         out["class_shares"] = (np.bincount(mask.ravel(), minlength=n + 1)[1:] / mask.size).tolist()
     return out
+
+
+def _started_from(tc: dict):
+    """The model a training started from; for a continued training, the one
+    its first training started from."""
+    return tc.get("started_from") if tc.get("continue") else tc.get("init_model")
 
 
 def predict(runner, img: Image.Image, threshold: float):
