@@ -29,7 +29,12 @@ function guessName(files) {
   return name.replace(/[\/\\:*?"<>|]/g, '_');
 }
 
-async function uploadToDataset(name, imgs, masks, progressEl) {
+// the classes.json of a dropped folder: names, colors and overlap mode of its classes
+function classesFile(files) {
+  return files.find(f => /(^|\/)classes\.json$/i.test(f.path || f.file.name)) || null;
+}
+
+async function uploadToDataset(name, imgs, masks, progressEl, classesJson = null) {
   const all = [...imgs.map(f => [f, 'img']), ...masks.map(f => [f, 'mask'])];
   const BATCH = 12, PARALLEL = 3;
   const batches = [];
@@ -57,6 +62,12 @@ async function uploadToDataset(name, imgs, masks, progressEl) {
     }
   }
   await Promise.all(Array.from({ length: PARALLEL }, worker));
+  if (classesJson) {  // before the masks are read: they are read with these classes
+    try {
+      const data = JSON.parse(await classesJson.file.text());
+      await api(`/api/datasets/${enc(name)}/classes_file`, { method: 'PUT', json: data });
+    } catch (e) { errors.push('classes.json: ' + e.message); }
+  }
   const fin = await api(`/api/datasets/${enc(name)}/finalize`, { method: 'POST' });
   return { ...fin, errors };
 }
@@ -88,7 +99,7 @@ async function importFolder(files) {
     { title: `"${name}" exists: add these images to it?`, ok: 'Add' }))) return;
   const prog = $('#import-progress');
   try {
-    const r = await uploadToDataset(name, imgs, masks, prog);
+    const r = await uploadToDataset(name, imgs, masks, prog, classesFile(files));
     let msg = `"${name}": ${r.images} images, ${r.paired} masks matched`;
     if (r.black_masks) msg += `, ${r.black_masks} black masks created`;
     if (r.orphan_masks) msg += `, ${r.orphan_masks} masks without an image ignored`;
@@ -150,7 +161,7 @@ function datasetCard(d, is3d) {
   c.className = 'card';
   const what = is3d
     ? `${d.count} volume${d.count === 1 ? '' : 's'} · ${d.annotated} annotated${d.to_review ? ` · ${d.to_review} to verify` : ''} · ${d.classes.length} class${d.classes.length === 1 ? '' : 'es'}`
-    : `${d.count} images · ${d.annotated} annotated${d.to_review ? ` · ${d.to_review} to verify` : ''}${d.channels && d.channels !== 3 ? ` · ${d.channels} channels` : ''}${d.tracks ? ` · ${d.tracks} with track labels` : ''}${d.classes && d.classes.length > 1 ? ` · ${d.classes.length} classes` : ''}`;
+    : `${d.count} images · ${d.annotated} annotated${d.to_review ? ` · ${d.to_review} to verify` : ''}${d.channels && d.channels !== 3 ? ` · ${d.channels} channels` : ''}${d.tracks ? ` · ${d.tracks} with track labels` : ''}${d.classes && d.classes.length > 1 ? ` · ${d.classes.length} ${d.overlap ? 'overlapping ' : ''}classes` : ''}`;
   c.innerHTML = `
     <div class="title"></div>
     <div class="muted small">${what}</div>

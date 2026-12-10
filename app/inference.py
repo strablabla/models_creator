@@ -66,6 +66,7 @@ def load_model(path: Path):
             meta = json.loads(storage.model_meta_path(path.stem).read_text(encoding="utf-8"))
             if (meta.get("config") or {}).get("classes"):
                 cfg["classes"] = meta["config"]["classes"]
+                cfg["overlap"] = bool(meta["config"].get("overlap"))
         except (OSError, ValueError):
             pass
         info.update(kind="Keras model (TensorFlow)", framework="tensorflow", config=cfg)
@@ -86,7 +87,8 @@ def load_model(path: Path):
                     extra = {k: cfg[k] for k in ("task", "frames", "window", "disp_scale")}
                     info["kind"] = "U-Net tracking (PyTorch)"
                 elif cfg.get("classes"):
-                    extra = {"classes": cfg["classes"]}
+                    extra = {"classes": cfg["classes"], "overlap": bool(cfg.get("overlap")),
+                             "groups": cfg.get("groups")}
             elif isinstance(obj, dict):
                 sd = obj
                 info["kind"] = "U-Net (PyTorch state_dict)"
@@ -134,10 +136,13 @@ def mask_image(mask: np.ndarray) -> Image.Image:
     return Image.fromarray(mask.astype(np.uint8), mode="L")
 
 
-def shares(mask: np.ndarray) -> dict:
-    """Coverage (any object) and, for classes, the share of each class."""
+def shares(mask: np.ndarray, n_overlap: int = 0) -> dict:
+    """Coverage (any object) and, for classes, the share of each class (with
+    overlapping classes, of each bit: their sum may pass the coverage)."""
     out = {"coverage": float((mask > 0).mean())}
-    if mask.dtype != bool:
+    if n_overlap:
+        out["class_shares"] = [float(((mask >> k) & 1).mean()) for k in range(n_overlap)]
+    elif mask.dtype != bool:
         n = int(mask.max()) if mask.size else 0
         out["class_shares"] = (np.bincount(mask.ravel(), minlength=n + 1)[1:] / mask.size).tolist()
     return out
@@ -149,26 +154,43 @@ def _started_from(tc: dict):
     return tc.get("started_from") if tc.get("continue") else tc.get("init_model")
 
 
-def predict(runner, img: Image.Image, threshold: float):
+def overlap_bits(runner, x_hwc, thresholds) -> np.ndarray:
+    """Overlapping classes: the sigmoid of each output against the threshold
+    of its class, packed as bits (class k: bit k - 1), uint8 (H, W)."""
+    p = 1 / (1 + np.exp(-runner.raw(x_hwc)))
+    out = np.zeros(p.shape[1:], np.uint8)
+    for k, t in enumerate(thresholds):
+        out |= (p[k] > t).astype(np.uint8) << k
+    return out
+
+
+def _run(runner, x_hwc, threshold):
+    """threshold: a number, or the list of the thresholds of overlapping classes."""
+    if isinstance(threshold, (list, tuple)):
+        return overlap_bits(runner, x_hwc, threshold), len(threshold)
+    return runner(x_hwc, threshold), 0
+
+
+def predict(runner, img: Image.Image, threshold):
     """Image of any size -> mask of the same size, predicted at 512x512."""
     rgb = storage.to_rgb(img)
     small = rgb.resize((storage.SIZE, storage.SIZE), Image.BILINEAR)
-    mask = runner(np.asarray(small, dtype=np.float32) / 255.0, threshold)
+    mask, n_ov = _run(runner, np.asarray(small, dtype=np.float32) / 255.0, threshold)
     m = mask_image(mask)
     if m.size != rgb.size:
         m = m.resize(rgb.size, Image.NEAREST)
-    return rgb, m, shares(mask)
+    return rgb, m, shares(mask, n_ov)
 
 
-def predict_channels(runner, chans: np.ndarray, threshold: float):
+def predict_channels(runner, chans: np.ndarray, threshold):
     """(N, H, W) uint8 image -> mask of size (H, W), predicted at 512x512."""
     h, w = chans.shape[1:]
     small = storage.resize_channels(chans).transpose(1, 2, 0)
-    mask = runner(np.ascontiguousarray(small, dtype=np.float32) / 255.0, threshold)
+    mask, n_ov = _run(runner, np.ascontiguousarray(small, dtype=np.float32) / 255.0, threshold)
     m = mask_image(mask)
     if m.size != (w, h):
         m = m.resize((w, h), Image.NEAREST)
-    return m, shares(mask)
+    return m, shares(mask, n_ov)
 
 
 def predict_tracking(runner, cfg: dict, chans: np.ndarray):
@@ -222,6 +244,8 @@ def model_classes(info: dict) -> list:
     if cfg.get("classes"):
         return cfg["classes"]
     n = cfg.get("out_channels") or 1
+    if cfg.get("overlap"):
+        return [storage.default_class(i) for i in range(1, n + 1)]
     return [storage.default_class(i) for i in range(1, max(n - 1, 1) + 1)] if n > 1 else [storage.default_class(1)]
 
 
@@ -239,18 +263,26 @@ def session_dir(sid: str) -> Path:
     return d
 
 
-def run_on_files(sid: str, model_path: Path, threshold: float, files):
+def run_on_files(sid: str, model_path: Path, threshold: float, files, thresholds=None):
+    """thresholds: with overlapping classes, one per class (else `threshold` for all)."""
     runner, info = load_model(model_path)
     cfg = info.get("config") or {}
     want = cfg.get("in_channels")  # unknown for TorchScript
     tracking_model = cfg.get("task") == "tracking"
     d = session_dir(sid)
     classes = model_classes(info)
+    overlap = bool(cfg.get("overlap")) and len(classes) > 1 and not tracking_model
     if not tracking_model:  # the masks of the session are those of this model: its classes go with them
         if len(classes) > 1:
-            storage.write_classes(d, classes)
+            storage.write_classes(d, classes, overlap=overlap)
         else:
             (d / storage.CLASSES_FILE).unlink(missing_ok=True)
+    (d / "groups.json").unlink(missing_ok=True)
+    if overlap and cfg.get("groups"):  # interchangeable classes: their objects are separated
+        (d / "groups.json").write_text(json.dumps(cfg["groups"]), encoding="utf-8")
+    if overlap:
+        th = list(thresholds) if thresholds and len(thresholds) == len(classes) else [threshold] * len(classes)
+        threshold = [min(max(float(t), 0.0), 1.0) for t in th]
     results = []
     for filename, data in files:
         stem = storage.clean_stem(filename)
@@ -278,6 +310,9 @@ def run_on_files(sid: str, model_path: Path, threshold: float, files):
             shown, mask, extra = predict(runner, storage.open_image(data), threshold)
         if len(classes) > 1 and not tracking_model:
             extra["classes"] = classes
+            if overlap:
+                extra["overlap"] = True
+                extra["groups"] = cfg.get("groups")
         shown.save(d / "imgs" / f"{stem}.png")
         mask.save(d / "masks" / f"{stem}.png")
         results.append({"name": stem, "width": shown.width, "height": shown.height,
@@ -289,7 +324,60 @@ def zip_session(sid: str) -> bytes:
     d = session_dir(sid)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for sub in ("imgs", "masks", "tracks"):
+        for sub in ("imgs", "masks", "tracks", "instances"):
             for p in sorted((d / sub).glob("*.png")) if (d / sub).exists() else []:
                 z.write(p, f"{sub}/{p.name}")
+        if (d / "instances.csv").exists():
+            z.write(d / "instances.csv", "instances.csv")
     return buf.getvalue()
+
+
+# ---------------- separating the objects (overlapping classes) ----------------
+
+def separate_session(sid: str, min_size: int = 30, method: str = "channels") -> dict:
+    """The objects of every predicted mask of a session: with method
+    "channels" the connected components of each class (separate objects with
+    interchangeable classes), with "shapes" touching objects split by shape
+    (watershed + circle, any model). instances/<item>.png shows them, each in
+    its color, and instances.csv lists them."""
+    import csv
+    from . import instances
+    if method not in instances.METHODS:
+        raise ValueError(f"method: one of {', '.join(instances.METHODS)}")
+    d = session_dir(sid)
+    if (d / "tracks").exists() and any((d / "tracks").iterdir()):
+        raise ValueError("The objects of a tracking model are its tracks")
+    overlap = storage.read_overlap(d)
+    classes = storage.read_classes(d)
+    try:
+        groups = instances.parse_groups(json.loads((d / "groups.json").read_text(encoding="utf-8")), len(classes))
+    except (OSError, ValueError):
+        groups = []
+    (d / "instances").mkdir(exist_ok=True)
+    out, rows = {}, []
+    for p in sorted((d / "masks").glob("*.png")):
+        m = Image.open(p)
+        size = m.size
+        small = np.asarray(m.convert("L").resize((storage.SIZE, storage.SIZE), Image.NEAREST))
+        planes = instances.planes_of(small, len(classes), overlap)
+        objs = instances.objects(planes, groups, min_size=min_size, method=method)
+        masks = [o[0] for o in objs]
+        pic = Image.fromarray(instances.picture(masks, small.shape), "RGBA")
+        if pic.size != size:
+            pic = pic.resize(size, Image.NEAREST)
+        pic.save(d / "instances" / p.name)
+        sx, sy = size[0] / storage.SIZE, size[1] / storage.SIZE
+        n_over = 0
+        for k, (mk, c, g) in enumerate(objs):
+            ys, xs = np.nonzero(mk)
+            over = [j + 1 for j, o in enumerate(masks) if j != k and (o & mk).any()]
+            n_over += bool(over)
+            rows.append({"image": p.stem, "id": k + 1, "class": classes[c]["name"],
+                         "area_px": round(int(mk.sum()) * sx * sy), "x": round(float(xs.mean()) * sx, 1),
+                         "y": round(float(ys.mean()) * sy, 1), "overlaps": " ".join(map(str, over))})
+        out[p.stem] = {"objects": len(objs), "overlapping": n_over}
+    with open(d / "instances.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, ["image", "id", "class", "area_px", "x", "y", "overlaps"])
+        w.writeheader()
+        w.writerows(rows)
+    return out

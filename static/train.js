@@ -142,6 +142,8 @@
         metric(last.val.class_iou ? 'Mean IoU (val)' : 'IoU (val)', fmtPct(last.val.iou), `train ${fmtPct(last.train.iou)}`),
         ...(last.val.class_iou || []).slice(0, 8).map((v, k) => metric(`IoU ${escapeHtml(s.config.classes?.[k]?.name || 'class ' + (k + 1))}`,
           v == null ? '–' : fmtPct(v), last.train.class_iou?.[k] == null ? '' : `train ${fmtPct(last.train.class_iou[k])}`)),
+        last.val.objects_f1 != null ? metric('Objects found (val)', `${last.val.objects_found} / ${last.val.objects}`,
+          `F1 ${fmtPct(last.val.objects_f1)} · IoU ${fmtPct(last.val.objects_iou)}`) : '',
         last.val.disp_err != null ? metric('Displacement error (val)', `${last.val.disp_err.toFixed(2)} px`, `train ${last.train.disp_err.toFixed(2)} px`) : '',
         b ? metric('Best epoch', b.epoch, `val loss ${fmtNum(b.val.loss, 3)}${b.elapsed != null ? ` · after ${fmtDuration(b.elapsed)}` : ''}`) : '',
       ].join('') : '';
@@ -184,6 +186,9 @@
     if (![...sel.options].some(o => o.value === v)) { toast(`The dataset "${c.dataset}" of ${name} is not there any more`, true); return; }
     sel.value = v;
     if (c.task) $('#tr-task').value = c.task;
+    $('#tr-overlap').checked = !!c.overlap;
+    $('#tr-groups').value = groupsText(c.groups);
+    $('#tr-groups').dataset.ds = c.dataset || '';
     updateForm();
     $('#tr-init').value = name;
     if ($('#tr-init').value !== name) { toast(`${name} cannot start a training on "${c.dataset}" (channels or classes differ)`, true); return; }
@@ -213,9 +218,77 @@
     if (!is3d && ep.dataset.mode === '3d') { ep.dataset.v3d = ep.value; ep.value = ep.dataset.v2d || 30; }
     ep.dataset.mode = is3d ? '3d' : '2d';
     renderTask();
+    renderOverlap();
     renderInit();
     renderFramework();
   }
+
+  // overlapping classes: for a segmentation of several classes; forced when
+  // the masks of the dataset overlap
+  function renderOverlap() {
+    const { is3d, name } = selected();
+    const d = DATASETS.find(x => x.name === name);
+    const nc = (d && d.classes && d.classes.length) || 1;
+    const show = !is3d && $('#tr-task').value !== 'tracking' && nc > 1;
+    $('#tr-overlap-row').classList.toggle('hidden', !show);
+    const cb = $('#tr-overlap');
+    cb.disabled = !!(d && d.overlap);
+    if (d && d.overlap) cb.checked = true;
+    $('#tr-overlap-why').textContent = d && d.overlap ? '(the masks of this dataset overlap)' : '(a sigmoid and a threshold per class)';
+    renderGroups();
+  }
+  // interchangeable classes: "1-3, 4-6" <-> [[1, 2, 3], [4, 5, 6]]
+  function parseGroups(t) {
+    const out = [];
+    for (const part of (t || '').split(/[,;|]/).map(x => x.trim()).filter(Boolean)) {
+      const r = part.match(/^(\d+)\s*-\s*(\d+)$/);
+      const g = r ? Array.from({ length: Math.max(0, +r[2] - +r[1] + 1) }, (_, k) => +r[1] + k) : part.split(/\s+/).map(Number);
+      if (g.some(isNaN) || g.length < 2) throw new Error(`"${part}": a group is 2 classes or more, e.g. 1-3 or 1 2 3`);
+      out.push(g);
+    }
+    return out;
+  }
+  function groupsText(gs) {
+    return (gs || []).map(g => g.every((k, i) => i === 0 || k === g[i - 1] + 1) ? `${g[0]}-${g[g.length - 1]}` : g.join(' ')).join(', ');
+  }
+  // classes named "Cell A", "Cell B", "Cell C" (same name, another letter or number): a group
+  function guessGroups(classes) {
+    const by = new Map();
+    classes.forEach((c, k) => {
+      const m = c.name.trim().match(/^(.*\S)\s+([A-Za-z]|\d+)$/);
+      if (!m) return;
+      const key = m[1].toLowerCase();
+      if (!by.has(key)) by.set(key, []);
+      by.get(key).push(k + 1);
+    });
+    return [...by.values()].filter(g => g.length >= 2);
+  }
+  function renderGroups() {
+    const { is3d, name } = selected();
+    const d = DATASETS.find(x => x.name === name);
+    const show = !is3d && overlapOn();
+    $('#tr-groups-row').classList.toggle('hidden', !show);
+    const inp = $('#tr-groups');
+    if (show && d && inp.dataset.ds !== name) {  // another dataset: its groups guessed from the names
+      inp.dataset.ds = name;
+      inp.value = groupsText(guessGroups(d.classes || []));
+    }
+    let msg = '';
+    if (show && inp.value.trim()) {
+      try {
+        const gs = parseGroups(inp.value), cls = (d && d.classes) || [];
+        msg = gs.map(g => g.map(k => escapeHtml(cls[k - 1]?.name || `class ${k}`)).join(' / ')).join(' · ') +
+          ': each object takes the class of its group the network chooses, two neighbors never the same one, ' +
+          'so the objects come out separated (one connected component = one object, with its whole shape). PyTorch only.';
+      } catch (e) { msg = escapeHtml(e.message); }
+    }
+    $('#tr-groups-note').classList.toggle('hidden', !msg);
+    $('#tr-groups-note').innerHTML = msg;
+  }
+  $('#tr-groups').addEventListener('input', renderGroups);
+
+  function overlapOn() { return !$('#tr-overlap-row').classList.contains('hidden') && $('#tr-overlap').checked; }
+  $('#tr-overlap').addEventListener('change', () => { renderGroups(); renderInit(); });
 
   // ---------- starting from an existing model ----------
   // The models whose weights fit the selected dataset: nnU-Net for a 3D one;
@@ -229,8 +302,9 @@
       if (m.framework === 'nnunet' || !m.config) return false;
       if ((m.config.task === 'tracking') !== tk) return false;
       if (tk) return m.framework === 'pytorch';
-      const nc = (d && d.classes && d.classes.length) || 1;
-      return (m.config.in_channels || 3) === ((d && d.channels) || 3) && (m.config.out_channels || 1) === (nc === 1 ? 1 : nc + 1);
+      const nc = (d && d.classes && d.classes.length) || 1, ov = overlapOn();
+      return (m.config.in_channels || 3) === ((d && d.channels) || 3) && !!m.config.overlap === ov &&
+        (m.config.out_channels || 1) === (ov ? nc : nc === 1 ? 1 : nc + 1);
     });
   }
 
@@ -292,7 +366,7 @@
         : 'This dataset has no track labels: drop with the images a TIFF mask of one page per date, each object with its number (0 = background).';
     }
   }
-  $('#tr-task').addEventListener('change', renderTask);
+  $('#tr-task').addEventListener('change', () => { renderTask(); renderOverlap(); renderInit(); });
 
   let SETTINGS = null, NNUNET = null;
   function renderFramework() {
@@ -331,13 +405,17 @@
       });
     } else {
       Object.assign(cfg, {
-        task: fd.get('task'),
+        task: fd.get('task'), overlap: overlapOn(),
+        groups: null,
         batch_size: +fd.get('batch_size'), lr: +fd.get('lr'),
         base: +form.elements.base.value, depth: +form.elements.depth.value, augment: fd.get('augment') === 'on',
       });
     }
     $('#tr-msg').textContent = '';
     if (!cfg.dataset) { $('#tr-msg').textContent = 'Choose a dataset.'; return; }
+    if (!is3d && overlapOn() && $('#tr-groups').value.trim()) {
+      try { cfg.groups = parseGroups($('#tr-groups').value); } catch (err) { $('#tr-msg').textContent = err.message; return; }
+    }
     const existing = MODELS.some(m => m.name === cfg.model_name);
     const goOn = !is3d && cfg.init_model === cfg.model_name;  // continued: replaced only by a better epoch
     if (existing && !goOn && !(await askConfirm('The training saves its best model under this name, in place of the one there.',
@@ -403,7 +481,7 @@
         ${trained(m)}`;
     }
     return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}" · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}${m.size_mb} MB
-          ${m.config ? `<br>${m.config.task === 'tracking' ? `<b>tracking</b>, ${m.config.frames} dates · ` : ''}${m.config.base} base filters, depth ${m.config.depth}${m.config.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} channels in` : ''}` : ''}
+          ${m.config ? `<br>${m.config.task === 'tracking' ? `<b>tracking</b>, ${m.config.frames} dates · ` : ''}${m.config.base} base filters, depth ${m.config.depth}${m.config.classes && m.config.classes.length > 1 ? ` · ${m.config.classes.length} ${m.config.overlap ? 'overlapping ' : ''}classes` : ''}${m.config.groups ? `, interchangeable ${groupsText(m.config.groups)}` : ''}${m.config.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} channels in` : ''}` : ''}
           ${m.init_model ? `<br>started from "${escapeHtml(m.init_model)}"` : ''}</div>
         ${b ? `<div class="small">epoch ${b.epoch} · loss ${fmtNum(b.val.loss, 3)} · acc ${fmtPct(b.val.accuracy)} · ${b.val.disp_err != null ? `move error ${b.val.disp_err.toFixed(2)} px` : `recall ${fmtPct(b.val.recall)}`}</div>` : ''}
         ${trained(m)}`;

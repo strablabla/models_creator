@@ -72,6 +72,8 @@
           <button id="an-add-class" class="small" title="Add a class: the masks then hold one class per pixel">+ Class</button></div>
         <div id="an-classes" class="classes"></div>
         <label class="small" title="The brush paints only background (and its own class): other classes are kept"><input type="checkbox" id="an-protect"> keep other classes</label>
+        <label class="small" title="A pixel may have several classes (e.g. a nucleus in a cell, a bud over its mother): painting adds the class picked without removing the others, the eraser removes only that class. At most 8 classes."><input type="checkbox" id="an-overlap"> overlapping classes</label>
+        <div class="small muted hidden" id="an-overlap-note">Painting adds the class picked, the eraser takes away only that class.</div>
       </div>
       <div class="drop small-drop" id="an-drop">+ Drop images</div>
     </aside>
@@ -208,6 +210,10 @@
           <option value="tracking">U-Net tracking · objects and their moves at each date</option>
         </select></label>
       <div class="note small hidden" id="tr-task-note"></div>
+      <label class="check only-2d hidden" id="tr-overlap-row" title="Each class is a yes / no of its own (a sigmoid per class, binary cross-entropy on the logits, a threshold per class at inference), so a pixel may have several classes. Unchecked: one class per pixel (softmax, argmax)."><input type="checkbox" name="overlap" id="tr-overlap"> Overlapping classes <span class="muted" id="tr-overlap-why"></span></label>
+      <label class="only-2d hidden" id="tr-groups-row" title="Classes of the same kind that only keep objects apart (Cell A, Cell B, Cell C): the network puts each object in the class of the group it chooses, neighbors in different ones, so the objects come out separated, each with its whole shape. E.g. 1-3, 4-6. PyTorch only.">Interchangeable classes
+        <input name="groups" id="tr-groups" placeholder="e.g. 1-3, 4-6 (empty: none)" autocomplete="off"></label>
+      <div class="note small hidden" id="tr-groups-note"></div>
       <label title="Train further a model already trained (fine-tuning), for example on its predictions once corrected, instead of starting from random weights">Start from
         <select name="init_model" id="tr-init"><option value="">New network (random weights)</option></select></label>
       <div class="note small hidden" id="tr-init-note"></div>
@@ -285,7 +291,10 @@
         <label class="btn">Choose a folder of slices…<input type="file" id="vol-pick-dir" webkitdirectory multiple hidden></label>
       </div>
       <label class="small only-3d hidden" title="Also predicts the mirrored volumes and averages: a little more accurate, up to 8 times slower"><input type="checkbox" id="inf3d-mirror"> Test-time mirroring</label>
-      <label class="small only-2d">Threshold <input type="range" id="inf-threshold" min="0.05" max="0.95" step="0.05" value="0.5"><span id="inf-threshold-v">0.50</span></label>
+      <label class="small" id="inf-threshold-row">Threshold <input type="range" id="inf-threshold" min="0.05" max="0.95" step="0.05" value="0.5"><span id="inf-threshold-v">0.50</span></label>
+      <label class="small hidden" id="inf-thr-mode-row" title="Overlapping classes: each class has its sigmoid, compared with a threshold; one for all the classes, or one per class">Thresholds
+        <select id="inf-thr-mode"><option value="one">one for all classes</option><option value="per">one per class</option></select></label>
+      <div class="thr-classes hidden" id="inf-thr-classes"></div>
     </div>
   </div>
   <div id="inf-progress" class="progress hidden"><div class="bar"></div><span></span></div>
@@ -302,12 +311,24 @@
       <button data-show="overlay" class="active">Overlay</button>
       <button data-show="mask">Mask</button>
       <button data-show="image">Image</button>
+      <button data-show="objects" class="hidden" title="The objects separated, each in its color (mixed where they overlap)">Objects</button>
     </div>
     <span class="spacer"></span>
     <span id="inf-count" class="muted"></span>
     <button id="inf-zip">Download (zip)</button>
     <button id="inf-to-ds" title="Copy images and predicted masks into a dataset, to correct them in Annotation">→ Dataset</button>
     <button id="inf-clear">Clear</button>
+  </div>
+  <div class="inst-bar hidden" id="inf-inst">
+    <b>Objects</b>
+    <label title="Channels: each connected component of a class is an object; with interchangeable classes (Cell A, B, C…) objects that touch or overlap are in different classes, so they come out separated, each with its whole shape. Shapes: touching or overlapping round objects of a class (or of a group of interchangeable classes) are split by a watershed, then a circle fitted on each one gives back its hidden part; works with any model.">Method
+      <select id="inf-inst-method">
+        <option value="channels">Channels (connected components)</option>
+        <option value="shapes">Shapes (watershed + circle)</option>
+      </select></label>
+    <label title="Pieces smaller than this (px, at 512×512) are left out">Min. size <input type="number" id="inf-inst-min" value="30" min="0" max="5000" style="width: 70px"></label>
+    <button id="inf-inst-run">Separate</button>
+    <span class="muted" id="inf-inst-msg"></span>
   </div>
   <div id="inf-results" class="mosaic only-2d"></div>
 

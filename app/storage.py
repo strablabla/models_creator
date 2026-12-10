@@ -45,6 +45,7 @@ PALETTE = ["#ff2d55", "#00e0ff", "#ffd23f", "#3ccf91", "#b36bff", "#ff8a00", "#4
            "#ff5cf0", "#a8e10c", "#00b3a4", "#ff6b6b", "#c9a227"]
 MAX_CLASSES = 254           # mask values 1..254 (255 is class 1)
 MAX_IMPORT_CLASSES = 20     # an imported mask of more values is taken as one class (anti-aliasing, JPEG)
+MAX_OVERLAP = 8             # overlapping classes: one bit each in the 8-bit mask
 MASK_SUFFIXES = ("_mask", "_masks", "-mask", "_label", "_labels", "_seg", "_gt", "_annotation")
 _SAFE = re.compile(r"^[^/\\:*?\"<>|]+$")
 
@@ -188,6 +189,7 @@ def list_datasets():
             "to_review": sum(1 for i in items if i["to_review"]),
             "channels": channels_of(d) or 3,
             "classes": read_classes(d),
+            "overlap": read_overlap(d),
             "tracks": len(list((d / "masks").glob("*.npy"))) if (d / "masks").exists() else 0,
         })
     return out
@@ -219,14 +221,28 @@ def default_class(i: int) -> dict:
     return {"name": "Object" if i == 1 else f"Class {i}", "color": PALETTE[(i - 1) % len(PALETTE)]}
 
 
-def read_classes(d: Path) -> list:
+def _classes_file(d: Path):
+    """classes.json: the list of the classes, or {"overlap": true, "classes": [...]}."""
     try:
-        classes = json.loads((d / CLASSES_FILE).read_text(encoding="utf-8"))
-        if isinstance(classes, list) and classes:
-            return classes
+        return json.loads((d / CLASSES_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        pass
+        return None
+
+
+def read_classes(d: Path) -> list:
+    data = _classes_file(d)
+    if isinstance(data, dict):
+        data = data.get("classes")
+    if isinstance(data, list) and data:
+        return data
     return [default_class(1)]
+
+
+def read_overlap(d: Path) -> bool:
+    """Overlapping classes: a pixel may have several. The mask then holds one
+    bit per class (class k: bit k - 1, so 5 = classes 1 and 3)."""
+    data = _classes_file(d)
+    return isinstance(data, dict) and bool(data.get("overlap"))
 
 
 def _clean_classes(classes: list) -> list:
@@ -245,12 +261,72 @@ def _clean_classes(classes: list) -> list:
     return out
 
 
-def write_classes(d: Path, classes: list) -> list:
+def write_classes(d: Path, classes: list, overlap: bool | None = None) -> list:
+    """Writes the classes; overlap None keeps the mode of the dataset."""
     classes = _clean_classes(classes)
+    if overlap is None:
+        overlap = read_overlap(d)
+    if overlap and len(classes) > MAX_OVERLAP:
+        raise ValueError(f"At most {MAX_OVERLAP} overlapping classes")
     tmp = d / "classes.tmp"
-    tmp.write_text(json.dumps(classes, indent=1), encoding="utf-8")
+    tmp.write_text(json.dumps({"overlap": True, "classes": classes} if overlap else classes, indent=1),
+                   encoding="utf-8")
     tmp.replace(d / CLASSES_FILE)
     return classes
+
+
+def _bit_lut(fn) -> np.ndarray:
+    return np.array([fn(v) for v in range(256)], dtype=np.uint8)
+
+
+def _map_masks(d: Path, lut: np.ndarray):
+    for p in (d / "masks").glob("*.png") if (d / "masks").exists() else []:
+        m = np.asarray(Image.open(p).convert("L"))
+        new = lut[m]
+        if not np.array_equal(new, m):
+            Image.fromarray(new, "L").save(p)
+
+
+def set_overlap(name: str, on: bool) -> dict:
+    """Turns the overlapping classes on (each class number becomes its bit)
+    or off (a pixel of several classes keeps the last of them)."""
+    d = dataset_dir(name)
+    if not d.exists():
+        raise FileNotFoundError(name)
+    classes, was = read_classes(d), read_overlap(d)
+    n = len(classes)
+    if on and n > MAX_OVERLAP:
+        raise ValueError(f"{n} classes: at most {MAX_OVERLAP} can overlap")
+    if on != was:
+        full = (1 << n) - 1
+        if on:
+            lut = _bit_lut(lambda v: 1 if v == 255 else 1 << (v - 1) if 0 < v <= n else 0)
+        elif n == 1:
+            lut = _bit_lut(lambda v: 255 if v & 1 else 0)
+        else:
+            lut = _bit_lut(lambda v: (v & full).bit_length())
+        _map_masks(d, lut)
+        if not on and n == 1 and classes[0] == default_class(1):
+            (d / CLASSES_FILE).unlink(missing_ok=True)
+        else:
+            write_classes(d, classes, overlap=on)
+    return {"classes": classes, "overlap": on}
+
+
+def import_classes_file(name: str, data) -> dict:
+    """The classes.json of a dropped folder: its classes (and overlap mode)
+    become those of the dataset, unless the dataset already has masks drawn."""
+    d = dataset_dir(name)
+    if not d.exists():
+        raise FileNotFoundError(name)
+    overlap = isinstance(data, dict) and bool(data.get("overlap"))
+    classes = data.get("classes") if isinstance(data, dict) else data
+    if not isinstance(classes, list) or not classes:
+        raise ValueError("classes.json: a list of classes, or {\"overlap\": true, \"classes\": [...]}")
+    if any(i["annotated"] for i in list_items(name)) and (read_classes(d), read_overlap(d)) != (classes, overlap):
+        raise ValueError("This dataset already has masks: its classes stay as they are (classes.json not used)")
+    write_classes(d, classes, overlap=overlap)
+    return {"classes": read_classes(d), "overlap": read_overlap(d)}
 
 
 def set_classes(name: str, classes: list) -> list:
@@ -274,17 +350,19 @@ def remove_class(name: str, k: int) -> list:
         raise ValueError("A dataset keeps at least one class")
     if not 1 <= k <= len(classes):
         raise ValueError(f"No class {k}")
+    n = len(classes)
     del classes[k - 1]
+    if read_overlap(d):  # bit k - 1 goes, the bits above it move down
+        lo = (1 << (k - 1)) - 1
+        lut = _bit_lut(lambda v: (v & lo) | (((v & ((1 << n) - 1)) >> k) << (k - 1)))
+        _map_masks(d, lut)
+        return write_classes(d, classes)
     lut = np.arange(256, dtype=np.uint8)
     lut[255] = 1
     lut = np.where(lut == k, 0, np.where(lut > k, lut - 1, lut)).astype(np.uint8)
     if len(classes) == 1:
         lut = np.where(lut > 0, 255, 0).astype(np.uint8)
-    for p in (d / "masks").glob("*.png") if (d / "masks").exists() else []:
-        m = np.asarray(Image.open(p).convert("L"))
-        new = lut[m]
-        if not np.array_equal(new, m):
-            Image.fromarray(new, "L").save(p)
+    _map_masks(d, lut)
     if len(classes) == 1 and classes[0] == default_class(1):
         (d / CLASSES_FILE).unlink(missing_ok=True)
         return classes
@@ -297,18 +375,35 @@ def class_map(m: np.ndarray) -> np.ndarray:
     return np.where(m == 255, 1, m).astype(np.uint8)
 
 
+def bits_map(m: np.ndarray, n: int) -> np.ndarray:
+    """Mask values of overlapping classes -> their bits (255, one class, is 1)."""
+    return (np.asarray(m, dtype=np.uint8) & ((1 << n) - 1)).astype(np.uint8)
+
+
+def multi_hot(m: np.ndarray, n: int, overlap: bool) -> np.ndarray:
+    """(H, W) mask -> (n, H, W) bool, one plane per class."""
+    m = np.asarray(m, dtype=np.uint8)
+    if overlap:
+        return np.stack([(m >> k) & 1 for k in range(n)]).astype(bool)
+    return np.stack([m == k + 1 for k in range(n)])
+
+
 def load_mask(d: Path, item: str) -> np.ndarray:
-    """The classes of an item, (512, 512) uint8 0..N (zeros without a mask)."""
+    """The classes of an item, (512, 512) uint8 (zeros without a mask): 0..N,
+    or with overlapping classes one bit per class."""
     p = d / "masks" / f"{item}.png"
     if not p.exists():
         return np.zeros((SIZE, SIZE), np.uint8)
-    return class_map(np.asarray(Image.open(p).convert("L")))
+    m = np.asarray(Image.open(p).convert("L"))
+    return bits_map(m, len(read_classes(d))) if read_overlap(d) else class_map(m)
 
 
-def mask_png(cls: np.ndarray, n_classes: int) -> Image.Image:
+def mask_png(cls: np.ndarray, n_classes: int, overlap: bool = False) -> Image.Image:
     """The PNG of a class map in a dataset of n_classes: 0 / 255 for one class
-    (as before classes), else the class numbers."""
+    (as before classes), else the class numbers; with overlapping classes, the bits."""
     cls = np.asarray(cls)
+    if overlap:
+        return Image.fromarray(bits_map(cls, n_classes), "L")
     if n_classes <= 1:
         return Image.fromarray((cls > 0).astype(np.uint8) * 255, "L")
     if cls.size and int(cls.max()) > n_classes:
@@ -492,6 +587,33 @@ def _import_classes(d: Path, raws: dict):
     return out, new
 
 
+def _import_overlap(d: Path, raws: dict):
+    """As _import_classes, for a dataset of overlapping classes: gray levels
+    are the bits of the classes (5 = classes 1 and 3); a binary mask (0 / 255,
+    or many gray levels) is class 1; colors are one class each (no overlap)."""
+    classes = read_classes(d)
+    vals, colored = set(), False
+    for arr, col in raws.values():
+        vals.update(np.unique(arr).tolist())
+        colored |= col
+    vals.discard(0)
+    if vals and not colored and max(vals) < (1 << len(classes)):  # bits of the classes there
+        return {k: a.astype(np.uint8) for k, (a, _) in raws.items()}, classes
+    if not vals or (not colored and (vals == {255} or len(vals) > MAX_IMPORT_CLASSES or max(vals) > 255)):
+        return {k: (a > 0).astype(np.uint8) for k, (a, _) in raws.items()}, classes
+    if colored:
+        maps, new = _import_classes(d, raws)
+        if len(new) > MAX_OVERLAP:
+            raise ValueError(f"{len(new)} classes: at most {MAX_OVERLAP} can overlap")
+        return {k: np.where(c > 0, np.left_shift(1, np.maximum(c.astype(np.int32) - 1, 0)), 0).astype(np.uint8)
+                for k, c in maps.items()}, new
+    top = max(vals).bit_length()
+    if top > MAX_OVERLAP:
+        raise ValueError(f"mask values up to {max(vals)}: at most {MAX_OVERLAP} overlapping classes")
+    new = list(classes) + [default_class(i) for i in range(len(classes) + 1, top + 1)]
+    return {k: a.astype(np.uint8) for k, (a, _) in raws.items()}, new
+
+
 def match_mask(cand: str, stems) -> str | None:
     """The image name a mask name refers to: the same name, or the name with
     _mask, _label... (or mask_ before it), ignoring case."""
@@ -526,11 +648,12 @@ def finalize(name: str):
             else:
                 orphans += 1
         if raws:
-            maps, classes = _import_classes(d, raws)
+            overlap = read_overlap(d)
+            maps, classes = (_import_overlap if overlap else _import_classes)(d, raws)
             if len(classes) > 1 or (d / CLASSES_FILE).exists():
                 write_classes(d, classes)
             for target, cls in maps.items():
-                mask_png(cls, len(classes)).save(masks / f"{target}.png")
+                mask_png(cls, len(classes), overlap).save(masks / f"{target}.png")
                 paired += 1
         for m in incoming.glob("*.npy"):  # track labels
             target = match_mask(m.stem, stems)
@@ -559,7 +682,9 @@ def write_mask(name: str, item: str, data: bytes):
         raise FileNotFoundError(item)
     n = len(read_classes(d))
     img = open_image(data)
-    if n == 1:  # every non-black pixel is the object
+    if read_overlap(d):  # one bit per class
+        mask = mask_png(np.asarray(img.convert("L")), n, overlap=True)
+    elif n == 1:  # every non-black pixel is the object
         mask = to_mask(img)
     else:  # gray levels = class numbers (255 = class 1)
         mask = mask_png(class_map(np.asarray(img.convert("L"))), n)

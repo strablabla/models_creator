@@ -100,6 +100,68 @@ with 3 classes (1 = adult, 2 = larva, 3 = egg), made by
 `make_vers_celegans.py 10 data_examples/vers_celegans_classes 2026 classes`. On disk the
 classes are named in `classes.json`; masks of one class stay 0 / 255, and 255 still reads
 as class 1 once there are several, so classes can be added without touching the masks.
+A `classes.json` in the dropped folder gives the dataset its classes (names, colors, and
+whether they overlap), unless the dataset already has masks drawn.
+
+*Overlapping classes*: by default a pixel has one class (softmax over the classes, argmax).
+When classes overlap (a nucleus inside its cell, a bud over its mother, two cells one over
+the other), check **overlapping classes** under the classes in Annotation (at most 8
+classes). The masks then hold one bit per class: class 1 = 1, class 2 = 2, class 3 = 4,
+class 4 = 8…, so 5 means classes 1 and 3 (`classes.json` becomes `{"overlap": true,
+"classes": [...]}`). Painting adds the class picked without removing the others; the eraser
+(and Shift) take away only that class; Invert toggles only that class. Turning it on keeps
+the masks as they are (each class number becomes its bit); turning it off gives each pixel
+the last of its classes (the highest number). Dropped into such a dataset, masks of gray
+levels below 2^N are read as these bits, a binary mask (0 / 255) as class 1.
+The U-Net trained on it gives N outputs, a sigmoid each, learnt with a binary cross-entropy
+on the logits (BCEWithLogits) plus a soft Dice averaged over the classes: each class is a
+yes / no of its own. The option **Overlapping classes** of the training form is then
+checked and fixed; it can also be checked for a dataset of one class per pixel (the network
+then learns each class on its own, without competition between them). Precision, recall and
+IoU are computed per class (sigmoid > 0.5) and averaged. In Inference, such a model offers
+**one threshold for all classes** or **one per class**, each class with its slider; the
+predicted masks hold the bits, shown with the colors of the classes of a pixel mixed, and
+the share of each class under each image (their sum may pass the coverage). → Dataset puts
+them in a dataset of overlapping classes (one of one class takes them, its masks becoming
+class 1). Overlapping classes separate *different* classes that overlap; two objects of the
+same class that overlap still form one blob, hence the coloring of
+`yeast_classes_10imgs_training`. `data_examples/yeast_overlap_10imgs_training/` holds the
+same kind of images with these 6 classes overlapping: each cell and bud keeps its whole
+shape, also under the one on top, and two objects of the same class never touch over their
+whole shapes (`make_levures_6classes.py 10 overlap`, with its `classes.json`). The
+letters A, B, C only keep neighbors apart: nothing in the image tells a cell A from a cell
+B, so trained as such the network says A, B and C at once.
+
+*Separating objects that overlap*: in Training, a model of overlapping classes takes
+**Interchangeable classes**, groups such as `1-3, 4-6` (Cell A / B / C, Bud A / B / C;
+guessed from the names "X A", "X B"…, PyTorch only). At each batch, the objects of the
+truth of a group are given its classes again by position (from the top, then the left, each
+object takes the first class its neighbors within 2 px have not taken): the network learns
+to put two objects that touch or overlap in different classes, so each connected component
+of a class is one object, with its whole shape (after Kulikov et al. 2018, *deep
+coloring*). The validation then also counts the **objects found** (IoU > 0.5) and their
+F1. In Inference, the **Objects** bar separates the objects of the predicted masks of any
+segmentation model, with one of two methods:
+
+- **Channels**: the connected components of each class, the way of interchangeable
+  classes (done at once for such a model);
+- **Shapes**: watershed on the distance to the background of each class (of the union of a
+  group of interchangeable classes), then a circle fitted by least squares on the outer
+  edge of each piece gives back its part hidden under the neighbor. It needs round objects
+  but no special classes: a model of one class "cell" will do.
+
+**Min. size** (px at 512 × 512) leaves out the small pieces, often a cell split between
+two classes. **Objects** shows each object in its color (mixed where they overlap), each
+image gives the number of objects and of those overlapping another one, and the zip holds
+`instances/` (the pictures) and `instances.csv` (image, id, class, area, centroid, the
+objects it overlaps). `data_examples/yeast_overlap_test_12imgs/` holds 12 other images to
+test (`make_levures_6classes.py 12 yeast_overlap_test_12imgs 12 overlap`). On them (415
+mother cells, 285 overlapping another one), a model trained 200 epochs on the 10 training
+images finds 318 mother cells by Channels (F1 0.61) and 387 by Shapes on its cell mask
+(F1 0.86); trained 100 epochs on the 60 images of `data_examples/yeast_overlap_60imgs_training/`
+(`make_levures_6classes.py 60 yeast_overlap_60imgs_training 777 overlap`, an hour on a CPU), 354 by Channels (F1 0.87, 225 of the overlapping
+ones) and 373 by Shapes (F1 0.93, 244): Channels gains most from more images, Shapes still
+does better on such round cells.
 
 *Images of N channels*: a TIFF of 2, 4, 9… channels (not RGB) keeps its channels, and the
 U-Net trained on it takes N channels in. Every axis besides Y and X counts as channels: the
