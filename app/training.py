@@ -309,6 +309,9 @@ class Counts:
         return out
 
 
+END_STATES = ("done", "stopped", "error")
+
+
 class Trainer:
     def __init__(self):
         self.lock = threading.Lock()
@@ -316,6 +319,11 @@ class Trainer:
         self.stop_flag = threading.Event()
         self.status = {"state": "idle", "message": "", "history": [], "config": None}
         self.on_stop = None  # set by a training that must end a process (nnU-Net)
+        # the end state (done, stopped, error) given during a training is held
+        # back until its thread has finished (the model saved with its whole
+        # history): until then the page sees it running and another cannot start
+        self._hold = False
+        self._final = None
 
     def snapshot(self):
         with self.lock:
@@ -326,11 +334,17 @@ class Trainer:
 
     def set(self, **kw):
         with self.lock:
+            if self._hold and kw.get("state") in END_STATES:
+                kw = dict(kw)
+                self._final = kw.pop("state")
             self.status.update(kw)
 
     def start(self, cfg: dict):
         if self.thread and self.thread.is_alive():
-            raise RuntimeError("A training is already running")
+            if self.status.get("state") in END_STATES:  # its very last steps
+                self.thread.join(timeout=10)
+            if self.thread.is_alive():
+                raise RuntimeError("A training is already running")
         storage.check_name(cfg["dataset"])
         storage.check_name(cfg["model_name"])
         cfg = dict(cfg, framework=cfg.get("framework") or settings.get()["framework"])
@@ -370,6 +384,7 @@ class Trainer:
             "batch_loss": None, "started": time.time(), "ended": None, "best": prev.get("best") if history else None,
             "prev_seconds": storage.training_seconds(prev) or 0.0,
         }
+        self._hold, self._final = True, None
         self.thread = threading.Thread(target=self._run, args=(cfg,), daemon=True)
         self.thread.start()
 
@@ -389,12 +404,20 @@ class Trainer:
 
     def _run(self, cfg):
         try:
+            self._finish(cfg)
+        finally:
+            with self.lock:
+                self._hold = False
+                self.status["state"] = self._final or self.status["state"]
+
+    def _finish(self, cfg):
+        try:
             self._train(cfg)
         except Exception as e:  # shown in the page
             self.set(state="error", message=f"Error: {e}")
         self.set(ended=time.time())
         best = self.status.get("best")
-        if self.status["state"] in ("done", "stopped") and best:
+        if self._final in ("done", "stopped") and best:
             total = self.elapsed()
             if cfg["framework"] != "nnunet":
                 try:
