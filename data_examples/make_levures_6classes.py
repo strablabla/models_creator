@@ -16,7 +16,7 @@ The classes are given as a coloring: each new object takes, at random, one
 of the 3 classes that no object within 3 px has; when all 3 are taken the
 cell is not put there (a bud is left out).
 
-    uv run data_examples/make_levures_6classes.py [count] [folder] [seed] [overlap]
+    uv run data_examples/make_levures_6classes.py [count] [folder] [seed] [overlap] [confluent=F]
 
 imgs/yeast_NN.png: 512 x 512, 8-bit gray.
 masks/yeast_NN_mask.png: the classes 0..6.
@@ -26,6 +26,11 @@ where another one lies over it, and the mask holds one bit per class (class
 k: bit k - 1, so 9 = classes 1 and 4: a bud over its mother); classes.json
 says so, and gives the classes their names. Two objects of the same class
 still never touch, now over their whole shapes.
+
+With `confluent=F` a share F of the images (drawn at random) is confluent:
+300 to 500 cells, almost all in clumps, covering some 70-85 % of the image
+(the others as before, 15 to 50 cells). Without it the images are the same
+as before for the same seed.
 """
 import json
 import sys
@@ -118,7 +123,7 @@ def place(rng, delta, inst, cls, n_id, x, y, a, b, t, choices, mother=0, bits=No
     return n_id
 
 
-def make(rng, overlap=False):
+def make(rng, overlap=False, dense=False):
     yy, xx = np.mgrid[0:S, 0:S] / S
     cx, cy = rng.uniform(0.3, 0.7, 2)
     light = 1 - 0.25 * ((xx - cx) ** 2 + (yy - cy) ** 2) + rng.normal(0, 0.04) * (xx - 0.5)
@@ -127,11 +132,13 @@ def make(rng, overlap=False):
     inst = np.zeros((S, S), np.int32)   # one number per object
     cls = np.zeros((S, S), np.uint8)
     bits = np.zeros((S, S), np.uint8) if overlap else None
-    n, placed, tries, n_id = rng.integers(15, 51), [], 0, 0
-    while len(placed) < n and tries < 30 * n:
+    # confluent: many more cells, nearly all against those already there
+    n, placed, tries, n_id = rng.integers(300, 501) if dense else rng.integers(15, 51), [], 0, 0
+    clump, max_tries = (0.9, 40) if dense else (0.6, 30)
+    while len(placed) < n and tries < max_tries * n:
         tries += 1
         r = rng.uniform(11, 18)
-        if placed and rng.random() < 0.6:
+        if placed and rng.random() < clump:
             # a clump: next to a cell already there, often over its edge
             px, py, pr = placed[rng.integers(len(placed))]
             ang = rng.uniform(0, 2 * np.pi)
@@ -163,17 +170,26 @@ def make(rng, overlap=False):
 
 def main():
     overlap = "overlap" in sys.argv[1:]
-    args = [a for a in sys.argv[1:] if a != "overlap"]
+    conf = [float(a.split("=", 1)[1]) for a in sys.argv[1:] if a.startswith("confluent=")]
+    share = conf[0] if conf else 0.0
+    args = [a for a in sys.argv[1:] if a != "overlap" and not a.startswith("confluent=")]
     count = int(args[0]) if len(args) > 0 else 10
     out = Path(args[1]) if len(args) > 1 else OUT_OVERLAP if overlap else OUT
     seed = int(args[2]) if len(args) > 2 else 2026
     rng = np.random.default_rng(seed)
     (out / "imgs").mkdir(parents=True, exist_ok=True)
     (out / "masks").mkdir(parents=True, exist_ok=True)
+    width = max(2, len(str(count)))  # yeast_001… from 100 images on, so that they sort
+    dense_ones = []
     for k in range(1, count + 1):
-        img, cls, _ = make(rng, overlap)
-        Image.fromarray(img, "L").save(out / "imgs" / f"yeast_{k:02d}.png")
-        Image.fromarray(cls, "L").save(out / "masks" / f"yeast_{k:02d}_mask.png")
+        dense = share > 0 and rng.random() < share  # no draw without the option: same images as before
+        img, cls, _ = make(rng, overlap, dense)
+        Image.fromarray(img, "L").save(out / "imgs" / f"yeast_{k:0{width}d}.png")
+        Image.fromarray(cls, "L").save(out / "masks" / f"yeast_{k:0{width}d}_mask.png")
+        if dense:
+            dense_ones.append(k)
+    if share > 0:
+        print(f"confluent: {len(dense_ones)} images ({', '.join(map(str, dense_ones))})")
     if overlap:
         classes = [{"name": n, "color": c} for n, c in zip(NAMES, COLORS)]
         (out / "classes.json").write_text(json.dumps({"overlap": True, "classes": classes}, indent=1), encoding="utf-8")

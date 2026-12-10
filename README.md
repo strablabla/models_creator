@@ -162,6 +162,12 @@ images finds 318 mother cells by Channels (F1 0.61) and 387 by Shapes on its cel
 (`make_levures_6classes.py 60 yeast_overlap_60imgs_training 777 overlap`, an hour on a CPU), 354 by Channels (F1 0.87, 225 of the overlapping
 ones) and 373 by Shapes (F1 0.93, 244): Channels gains most from more images, Shapes still
 does better on such round cells.
+`data_examples/yeast_overlap_200imgs_training/` has 200 such images, 43 of them confluent
+(300 to 500 cells covering 65-85 % of the image, almost all in clumps): `make_levures_6classes.py
+200 yeast_overlap_200imgs_training 200 overlap confluent=0.25` (the share of confluent images;
+without it the images are those of before). In the confluent ones the recoloring by position
+finds no free class for about 3 % of the cells (they stay merged with a neighbor in the
+target).
 
 *Images of N channels*: a TIFF of 2, 4, 9… channels (not RGB) keeps its channels, and the
 U-Net trained on it takes N channels in. Every axis besides Y and X counts as channels: the
