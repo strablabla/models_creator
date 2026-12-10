@@ -321,3 +321,10 @@ a { color: var(--accent); }
 button.danger-fill { background: var(--danger); border-color: var(--danger); color: #fff; }
 
 .continue-box { gap: 10px; margin: 8px 0 4px; flex-wrap: wrap; justify-content: flex-start; }
+.thr-classes { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.thr-classes label { display: flex; align-items: center; gap: 6px; }
+.thr-classes i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.thr-classes .n { width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thr-classes input[type=range] { flex: 1; min-width: 80px; }
+.inst-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 10px; font-size: 13px; }
+.inst-bar select { max-width: 140px; }

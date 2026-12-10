@@ -3,6 +3,7 @@
 Started by launch.py (the Desktop icon), or: uv run launch.py --console
 """
 import io
+import json
 import shutil
 from pathlib import Path
 from typing import List
@@ -165,6 +166,26 @@ def put_dataset_classes(name: str, classes: list = Body(..., embed=True)):
     return _guard(storage.set_classes, name, classes)
 
 
+@app.get("/api/datasets/{name}/overlap")
+def dataset_overlap(name: str):
+    d = _guard(storage.dataset_dir, name)
+    if not d.exists():
+        raise HTTPException(404, "Not found")
+    return {"overlap": storage.read_overlap(d)}
+
+
+@app.put("/api/datasets/{name}/overlap")
+def put_dataset_overlap(name: str, overlap: bool = Body(..., embed=True)):
+    """Annotation: overlapping classes on (one bit per class) or off."""
+    return _guard(storage.set_overlap, name, overlap)
+
+
+@app.put("/api/datasets/{name}/classes_file")
+def put_classes_file(name: str, data: dict | list = Body(...)):
+    """Data: the classes.json of a dropped folder, before its masks are paired."""
+    return _guard(storage.import_classes_file, name, data)
+
+
 @app.post("/api/datasets/{name}/classes/remove")
 def remove_dataset_class(name: str, index: int = Body(..., embed=True)):
     """Annotation: removes class `index` (1-based) and its pixels from every mask."""
@@ -322,6 +343,8 @@ class TrainConfig(BaseModel):
     skip_to_review: bool = True    # leave out the predicted masks not yet verified
     init_model: str | None = None  # start from the weights of this model instead of random ones
     task: str = "segmentation"  # 2D: "segmentation" (a mask) or "tracking" (U-Net tracking)
+    overlap: bool = False  # 2D, several classes: a sigmoid per class (always so when the masks overlap)
+    groups: list[list[int]] | None = None  # interchangeable classes (1-based), e.g. [[1, 2, 3], [4, 5, 6]]
     framework: str | None = None  # default: the one chosen in Settings; "nnunet" for a 3D dataset
     # nnU-Net only
     configuration: str = "3d_fullres"
@@ -481,14 +504,21 @@ def new_session():
 
 @app.post("/api/inference/sessions/{sid}/predict")
 async def predict(sid: str, model: str = Form(...), threshold: float = Form(0.5),
-                  files: List[UploadFile] = File(...)):
+                  thresholds: str = Form(""), files: List[UploadFile] = File(...)):
+    """thresholds: JSON list, one per class of a model of overlapping classes."""
     try:
         path = storage.model_path(model)
     except (ValueError, FileNotFoundError):
         raise HTTPException(404, "Model not found")
     data = [(f.filename, await f.read()) for f in files]
     try:
-        return inference.run_on_files(sid, path, threshold, data)
+        th = json.loads(thresholds) if thresholds else None
+        if th is not None and not (isinstance(th, list) and all(isinstance(t, (int, float)) for t in th)):
+            raise HTTPException(400, "thresholds: a list of numbers")
+    except ValueError:
+        raise HTTPException(400, "thresholds: a list of numbers")
+    try:
+        return inference.run_on_files(sid, path, threshold, data, th)
     except FileNotFoundError:
         raise HTTPException(404, "Session not found")
     except Exception as e:
@@ -497,11 +527,18 @@ async def predict(sid: str, model: str = Form(...), threshold: float = Form(0.5)
 
 @app.get("/api/inference/sessions/{sid}/{kind}/{item}")
 def session_file(sid: str, kind: str, item: str, size: int | None = None):
-    if kind not in ("imgs", "masks", "tracks"):
+    if kind not in ("imgs", "masks", "tracks", "instances"):
         raise HTTPException(404)
     d = _guard(inference.session_dir, sid)
     _guard(storage.check_name, item)
     return _png(d / kind / f"{item}.png", size)
+
+
+@app.post("/api/inference/sessions/{sid}/instances")
+def separate_instances(sid: str, min_size: int = Body(30), method: str = Body("channels")):
+    """The objects of the predicted masks: the connected components of each
+    class ("channels"), or touching objects split by shape ("shapes")."""
+    return _guard(inference.separate_session, sid, min_size, method)
 
 
 @app.get("/api/inference/sessions/{sid}/zip")
@@ -521,21 +558,36 @@ def session_to_dataset(sid: str, dataset: str = Body(..., embed=True)):
         raise HTTPException(400, f"These images have {n_in} channel(s), those of {dataset!r} {have}")
     # the classes of the model: a dataset of one class takes them, one of
     # several must have as many
-    got = inference.session_classes(d)
+    # overlapping classes (bits): the dataset must allow them, or takes them
+    # when it has one class; predictions of one class per pixel go to a
+    # dataset of overlapping classes as they are (each class its bit)
+    got, got_ov = inference.session_classes(d), storage.read_overlap(d)
     classes = storage.read_classes(ds) if ds.exists() else [storage.default_class(1)]
+    ds_ov = storage.read_overlap(ds) if ds.exists() else False
     if len(got) > 1 and len(classes) == 1:
-        classes = got
+        classes, ds_ov = got, got_ov or ds_ov
     elif len(got) > 1 and len(got) != len(classes):
         raise HTTPException(400, f"The model gives {len(got)} classes, the dataset {dataset!r} has {len(classes)}")
+    elif got_ov and not ds_ov:
+        raise HTTPException(400, f"The model gives overlapping classes, the dataset {dataset!r} one class per pixel: "
+                                 "turn on \"Overlapping classes\" for it in Annotation, or choose another dataset")
     (ds / "imgs").mkdir(parents=True, exist_ok=True)
     (ds / "masks").mkdir(exist_ok=True)
-    if len(classes) > 1:
-        storage.write_classes(ds, classes)
+    if ds_ov and not storage.read_overlap(ds):
+        storage.set_overlap(dataset, True)  # its masks (0 / 255) become bits first
+    if len(classes) > 1 or ds_ov:
+        storage.write_classes(ds, classes, overlap=ds_ov)
     added = []
     for p in (d / "imgs").glob("*.png"):
-        cls = storage.class_map(np.asarray(Image.open(d / "masks" / p.name).convert("L")
-                                           .resize((storage.SIZE, storage.SIZE), Image.NEAREST)))
-        mask = storage.mask_png(cls, len(classes))
+        raw = np.asarray(Image.open(d / "masks" / p.name).convert("L").resize((storage.SIZE, storage.SIZE), Image.NEAREST))
+        if got_ov:
+            cls = storage.bits_map(raw, len(classes))
+        elif ds_ov:
+            c = storage.class_map(raw).astype(np.int32)
+            cls = np.where(c > 0, np.left_shift(1, np.maximum(c - 1, 0)), 0).astype(np.uint8)
+        else:
+            cls = storage.class_map(raw)
+        mask = storage.mask_png(cls, len(classes), ds_ov)
         npy = p.with_suffix(".npy")
         if npy.exists():  # N channels: the channels, and their picture
             chans = storage.resize_channels(np.load(npy))

@@ -1,0 +1,29 @@
+{
+ "overlap": true,
+ "classes": [
+  {
+   "name": "Cell A",
+   "color": "#ff2d55"
+  },
+  {
+   "name": "Cell B",
+   "color": "#00e0ff"
+  },
+  {
+   "name": "Cell C",
+   "color": "#ffd23f"
+  },
+  {
+   "name": "Bud A",
+   "color": "#3ccf91"
+  },
+  {
+   "name": "Bud B",
+   "color": "#b36bff"
+  },
+  {
+   "name": "Bud C",
+   "color": "#ff8a00"
+  }
+ ]
+}

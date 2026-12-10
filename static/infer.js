@@ -12,7 +12,54 @@
     $$('#tab-infer .only-2d').forEach(e => e.classList.toggle('hidden', is3d));
     $$('#tab-infer .only-3d').forEach(e => e.classList.toggle('hidden', !is3d));
     bus.emit('infer-mode', is3d);
+    renderThresholds();
   }
+
+  // ---------- thresholds ----------
+  // A model of overlapping classes gives a sigmoid per class: each is compared
+  // with a threshold, the same for all the classes or one per class.
+  const thr = {};  // model name -> thresholds of its classes
+  function overlapClasses() {
+    const m = MODELS.find(x => x.name === $('#inf-model').value);
+    const c = m && m.config;
+    return c && c.overlap && c.classes && c.classes.length > 1 && m.framework !== 'nnunet' ? c.classes : null;
+  }
+  const perClass = () => !!overlapClasses() && $('#inf-thr-mode').value === 'per';
+  function classThresholds() {
+    const cls = overlapClasses(), name = $('#inf-model').value;
+    if (!thr[name] || thr[name].length !== cls.length) thr[name] = cls.map(() => +$('#inf-threshold').value);
+    return thr[name];
+  }
+  function renderThresholds() {
+    const is3d = is3dModel($('#inf-model').value), cls = is3d ? null : overlapClasses(), per = !!cls && perClass();
+    if (is3d) $('#inf-inst').classList.add('hidden');
+    $('#inf-thr-mode-row').classList.toggle('hidden', !cls);
+    $('#inf-threshold-row').classList.toggle('hidden', is3d || per);
+    const box = $('#inf-thr-classes');
+    box.classList.toggle('hidden', !per);
+    box.innerHTML = '';
+    if (!per) return;
+    const values = classThresholds();
+    cls.forEach((c, k) => {
+      const l = document.createElement('label');
+      l.innerHTML = '<i></i><span class="n"></span><input type="range" min="0.05" max="0.95" step="0.05"><span class="v"></span>';
+      $('i', l).style.background = safeColor(c.color);
+      $('.n', l).textContent = c.name;
+      $('.n', l).title = c.name;
+      const r = $('input', l);
+      r.value = values[k];
+      $('.v', l).textContent = (+values[k]).toFixed(2);
+      r.addEventListener('input', () => { values[k] = +r.value; $('.v', l).textContent = (+r.value).toFixed(2); });
+      r.addEventListener('change', rerun);
+      box.appendChild(l);
+    });
+  }
+  $('#inf-thr-mode').addEventListener('change', () => { renderThresholds(); rerun(); });
+  function thresholdText() {
+    if (!perClass()) return `threshold ${(+$('#inf-threshold').value).toFixed(2)}`;
+    return 'thresholds ' + classThresholds().map(t => t.toFixed(2)).join(' / ');
+  }
+  function rerun() { if (st.files.length) run([...st.files], false); }
   bus.on('models', list => {
     fillSelect($('#inf-model'), list.map(m => ({
       value: m.name,
@@ -56,6 +103,7 @@
     if (!append || !st.sid) {
       st.sid = (await api('/api/inference/sessions', { method: 'POST' })).id;
       st.results = []; st.files = [];
+      resetInstances();
       resEl.innerHTML = '';
     }
     st.files.push(...files);
@@ -67,6 +115,7 @@
         const fd = new FormData();
         fd.append('model', model);
         fd.append('threshold', $('#inf-threshold').value);
+        if (perClass()) fd.append('thresholds', JSON.stringify(classThresholds()));
         for (const f of files.slice(i, i + BATCH)) fd.append('files', f.file, f.file.name);
         try {
           const r = await api(`/api/inference/sessions/${st.sid}/predict`, { method: 'POST', body: fd });
@@ -75,7 +124,8 @@
         done = Math.min(files.length, i + BATCH);
         setProgress(prog, done, files.length, `Predicting… ${done} / ${files.length}`);
       }
-      setProgress(prog, 1, 1, `${st.results.length} image(s) with "${model}" at threshold ${(+$('#inf-threshold').value).toFixed(2)}` + (errors ? ` — ${errors} batch(es) failed` : ''));
+      setupInstances();
+      setProgress(prog, 1, 1, `${st.results.length} image(s) with "${model}" at ${thresholdText()}` + (errors ? ` — ${errors} batch(es) failed` : ''));
     } finally {
       st.running = false;
       updateCount();
@@ -90,22 +140,69 @@
         await askConfirm(`${st.files.length} image(s) are shown with the previous model.`,
           { title: 'Run the images again with this model?', ok: 'Run again', cancel: 'Not now' })) run([...st.files], false);
   });
-  $('#inf-threshold').addEventListener('change', () => { if (st.files.length) run([...st.files], false); });
+  $('#inf-threshold').addEventListener('change', rerun);
+
+  // ---------- the objects (overlapping classes) ----------
+  // Each connected component of a class is an object; with interchangeable classes
+  // (Cell A, B, C…) objects that touch or overlap are in different classes (app/instances.py).
+  // any segmentation model (not tracking); the method by default: channels with
+  // interchangeable classes, else shapes
+  function setupInstances() {
+    const it = st.results.find(r => r.tracks == null);
+    $('#inf-inst').classList.toggle('hidden', !it);
+    if (!it) return;
+    const groups = !!(it.groups && it.groups.length);
+    $('#inf-inst-method').value = groups ? 'channels' : 'shapes';
+    // interchangeable classes: the objects are what the model is for, separated at once
+    if (groups) separateObjects(true);
+  }
+
+  async function separateObjects(auto = false) {
+    if (!st.sid) return;
+    $('#inf-inst-msg').textContent = 'Separating…';
+    try {
+      const r = await api(`/api/inference/sessions/${st.sid}/instances`, {
+        method: 'POST', json: { min_size: +$('#inf-inst-min').value || 0, method: $('#inf-inst-method').value },
+      });
+      let n = 0, o = 0;
+      for (const c of $$('.res', resEl)) {
+        const x = r[c._name];
+        if (!x) continue;
+        n += x.objects; o += x.overlapping;
+        $('.inst-cap', c).textContent = `${x.objects} object${x.objects === 1 ? '' : 's'}` + (x.overlapping ? ` · ${x.overlapping} overlapping` : '');
+        const im = new Image();
+        im.onload = () => { c._inst = im; paint(c); };
+        im.src = `/api/inference/sessions/${st.sid}/instances/${enc(c._name)}?t=${Date.now()}`;
+      }
+      $('#inf-inst-msg').textContent = `${n} object(s), ${o} overlapping another one · instances.csv in the zip`;
+      $('[data-show=objects]').classList.remove('hidden');
+      if ((auto && st.show === 'overlay') || !auto) setShow('objects');
+    } catch (e) { $('#inf-inst-msg').textContent = ''; toast(e.message, true); }
+  }
+  $('#inf-inst-run').addEventListener('click', () => separateObjects());
 
   // ---------- display ----------
   const escapeAttr = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
   const safeColor = c => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#ffffff');
-  // classes: the mask holds the class of each pixel (0..N), each shown in its color
-  function colorize(maskImg, canvas, opaque, classes) {
+  // classes: the mask holds the class of each pixel (0..N), each shown in its
+  // color; overlapping classes: one bit per class, the colors of a pixel's classes mixed
+  function colorize(maskImg, canvas, opaque, classes, overlap) {
     canvas.width = maskImg.naturalWidth; canvas.height = maskImg.naturalHeight;
     const x = canvas.getContext('2d');
     x.drawImage(maskImg, 0, 0);
     const id = x.getImageData(0, 0, canvas.width, canvas.height), d = id.data;
     const [r, g, b] = st.color;
-    const cols = classes ? [[0, 0, 0], ...classes.map(c => hexToRgb(safeColor(c.color)))] : null;
+    let cols = classes ? [[0, 0, 0], ...classes.map(c => hexToRgb(safeColor(c.color)))] : null;
+    if (classes && overlap) {
+      const rgb = cols.slice(1);
+      cols = Array.from({ length: 256 }, (_, v) => {
+        const on = rgb.filter((_, k) => v & (1 << k));
+        return on.length ? [0, 1, 2].map(j => Math.round(on.reduce((a, c) => a + c[j], 0) / on.length)) : [0, 0, 0];
+      });
+    }
     for (let i = 0; i < d.length; i += 4) {
       if (cols) {
-        const v = d[i] === 255 ? 1 : d[i], c = cols[v] || [255, 255, 255];
+        const v = d[i] === 255 && !overlap ? 1 : d[i], c = cols[v] || [255, 255, 255];
         d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = opaque || v ? 255 : 0;
         continue;
       }
@@ -124,10 +221,12 @@
       <div class="cap"><span class="nm"></span><span class="muted">${it.width}×${it.height} · ${it.tracks != null
         ? `${it.tracks} track${it.tracks === 1 ? '' : 's'} <a href="#" class="tk-open" title="Open in Processing › Tracking: date by date, table, CSV">open</a>`
         : (it.coverage * 100).toFixed(1) + '%'}</span></div>` +
+      (it.overlap ? '<div class="cap inst-cap muted"></div>' : '') +
       (it.classes ? `<div class="cap cls-shares">${it.classes.map((k, i) =>
         `<span title="${escapeAttr(k.name)}"><i style="background:${safeColor(k.color)}"></i>${((it.class_shares?.[i] || 0) * 100).toFixed(1)}%</span>`).join('')}</div>` : '');
     $('.nm', c).textContent = it.name;
     $('.nm', c).title = it.name;
+    c._name = it.name;
     const base = `/api/inference/sessions/${st.sid}`;
     $('img', c).src = `${base}/imgs/${enc(it.name)}`;
     const m = new Image();
@@ -135,6 +234,7 @@
     // U-Net tracking: the tracks, each in its color, instead of the mask
     c._tracks = it.tracks != null;
     c._classes = it.classes || null;
+    c._overlap = !!it.overlap;
     m.src = `${base}/${c._tracks ? 'tracks' : 'masks'}/${enc(it.name)}`;
     if (c._tracks) $('.tk-open', c).addEventListener('click', e => { e.preventDefault(); showTab('process'); bus.emit('tk-open', it.source); });
     c._split = 0.5;
@@ -160,12 +260,22 @@
   function paint(c) {
     if (!c._mask) return;
     const cv = $('canvas', c);
+    if (st.show === 'objects' && c._inst) {  // the objects separated, already in colors
+      cv.width = c._inst.naturalWidth; cv.height = c._inst.naturalHeight;
+      const x = cv.getContext('2d');
+      x.clearRect(0, 0, cv.width, cv.height);
+      x.drawImage(c._inst, 0, 0);
+      cv.style.opacity = $('#inf-opacity').value / 100;
+      cv.style.display = 'block';
+      placeSplit(c);
+      return;
+    }
     if (c._tracks) {  // already in colors
       cv.width = c._mask.naturalWidth; cv.height = c._mask.naturalHeight;
       const x = cv.getContext('2d');
       if (st.show === 'mask') { x.fillStyle = '#000'; x.fillRect(0, 0, cv.width, cv.height); } else x.clearRect(0, 0, cv.width, cv.height);
       x.drawImage(c._mask, 0, 0);
-    } else colorize(c._mask, cv, st.show === 'mask', c._classes);
+    } else colorize(c._mask, cv, st.show === 'mask', c._classes, c._overlap);
     cv.style.opacity = st.show === 'mask' || c._tracks ? 1 : $('#inf-opacity').value / 100;  // tracks: their colors as they are
     cv.style.display = st.show === 'image' ? 'none' : 'block';
     placeSplit(c);
@@ -189,7 +299,7 @@
   function repaintAll() { $$('.res', resEl).forEach(paint); }
   function updateOpacity() {
     if (st.show === 'mask') return;
-    $$('.res', resEl).forEach(c => { if (!c._tracks) $('canvas', c).style.opacity = $('#inf-opacity').value / 100; });
+    $$('.res', resEl).forEach(c => { if (!c._tracks || st.show === 'objects') $('canvas', c).style.opacity = $('#inf-opacity').value / 100; });
   }
 
   function setMode(mode) {
@@ -210,11 +320,12 @@
     $('#inf-size-v').textContent = v + ' px';
   }
   $$('#inf-mode button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
-  $$('#inf-show button').forEach(b => b.addEventListener('click', () => {
-    st.show = b.dataset.show;
-    $$('#inf-show button').forEach(x => x.classList.toggle('active', x === b));
+  function setShow(v) {
+    st.show = v;
+    $$('#inf-show button').forEach(x => x.classList.toggle('active', x.dataset.show === v));
     repaintAll();
-  }));
+  }
+  $$('#inf-show button').forEach(b => b.addEventListener('click', () => setShow(b.dataset.show)));
   $('#inf-size').addEventListener('input', applySize);
   $('#inf-opacity').addEventListener('input', updateOpacity);
   $('#inf-color').addEventListener('input', e => { st.color = hexToRgb(e.target.value); repaintAll(); });
@@ -248,10 +359,18 @@
   });
   $('#inf-clear').addEventListener('click', () => {
     st.sid = null; st.results = []; st.files = [];
+    resetInstances();
     resEl.innerHTML = '';
     $('#inf-progress').classList.add('hidden');
     updateCount();
   });
+
+  function resetInstances() {
+    $('#inf-inst').classList.add('hidden');
+    $('#inf-inst-msg').textContent = '';
+    $('[data-show=objects]').classList.add('hidden');
+    if (st.show === 'objects') setShow('overlay');
+  }
 
   setMode('mosaic');
 })();

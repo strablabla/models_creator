@@ -7,7 +7,12 @@ whichever the settings name.
 Two tasks for 2D datasets:
 - segmentation: one mask per image (the classic U-Net). One class: one output,
   sigmoid; N >= 2 classes (classes.json of the dataset): N + 1 outputs
-  (background first), softmax;
+  (background first), softmax, one class per pixel; or, with overlapping
+  classes (cfg["overlap"]), N outputs, a sigmoid each: every class is a
+  yes / no of its own, so a pixel may have several; with groups of
+  interchangeable classes (cfg["groups"], PyTorch), each object takes the
+  class of its group the network gives it (instances.recolor), so that the
+  objects come out separated in the classes;
 - tracking (PyTorch only), for images whose channels are dates: the network
   looks at a window of 3 dates (t - 1, t, t + 1) and gives where the objects
   are at t, and on their pixels their displacement (dx, dy) from t to t + 1.
@@ -27,7 +32,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import settings, storage
+from . import instances, settings, storage
 from .unet import UNet, count_parameters
 
 TORCH_DEFAULT_THREADS = torch.get_num_threads()
@@ -152,9 +157,13 @@ def tracking_loss(out, y):
     return seg + reg
 
 
-def to_tensors(pairs, n_classes=1):
-    """y: (B, 1, H, W) float 0 / 1 for one class, (B, H, W) long classes else."""
+def to_tensors(pairs, n_classes=1, overlap=False, bits=False):
+    """y: (B, 1, H, W) float 0 / 1 for one class, (B, H, W) long classes else;
+    overlapping classes: (B, N, H, W) float 0 / 1, one plane per class (the
+    masks hold bits when `bits`, class numbers else)."""
     x = torch.from_numpy(np.stack([p[0] for p in pairs])).permute(0, 3, 1, 2).float() / 255.0
+    if overlap:
+        return x, torch.from_numpy(np.stack([storage.multi_hot(p[1], n_classes, bits) for p in pairs])).float()
     y = torch.from_numpy(np.stack([p[1] for p in pairs]).astype(np.int64))
     if n_classes == 1:
         return x, (y > 0).unsqueeze(1).float()
@@ -179,14 +188,26 @@ def multiclass_loss(logits, target):
     return ce + (1 - (2 * inter + 1) / (union + 1)).mean()
 
 
+def multilabel_loss(logits, target):
+    """Overlapping classes: binary cross-entropy on the logits of each class
+    (BCEWithLogits) + soft Dice averaged over the classes."""
+    bce = F.binary_cross_entropy_with_logits(logits, target)
+    p = torch.sigmoid(logits)
+    inter = (p * target).sum(dim=(0, 2, 3))
+    union = p.sum(dim=(0, 2, 3)) + target.sum(dim=(0, 2, 3))
+    return bce + (1 - (2 * inter + 1) / (union + 1)).mean()
+
+
 class Counts:
     """Pixel confusion matrix (rows: truth, columns: prediction; 0 is the
     background), summed over an epoch."""
 
     def __init__(self):
         self.conf = None
+        self.ml = None  # overlapping classes: (N, 4) tp, fp, fn, tn of each class
         self.loss = 0.0
         self.n = 0
+        self.objects = None  # interchangeable classes: objects found tp, fp, fn and their IoUs
         self.disp_err = 0.0  # tracking: summed error of the displacements (px)
         self.disp_n = 0
 
@@ -196,15 +217,31 @@ class Counts:
         self.loss += float(loss) * n
         self.n += n
 
+    def add_ml(self, stats, loss, n):
+        stats = np.asarray(stats, dtype=np.int64)
+        self.ml = stats if self.ml is None else self.ml + stats
+        self.loss += float(loss) * n
+        self.n += n
+
+    def add_objects(self, tp, fp, fn, ious):
+        o = self.objects or [0, 0, 0, []]
+        self.objects = [o[0] + tp, o[1] + fp, o[2] + fn, o[3] + list(ious)]
+
     def add(self, tp, fp, tn, fn, loss, n):
         self.add_conf([[int(tn), int(fp)], [int(fn), int(tp)]], loss, n)
 
     def add_torch(self, logits, target, loss, threshold=0.5):
-        if logits.shape[1] == 1 or target.dim() == logits.dim():  # one class (or tracking presence)
+        if logits.shape[1] == 1:  # one class (or tracking presence)
             pred = torch.sigmoid(logits) > threshold
             t = target > 0.5
             self.add((pred & t).sum(), (pred & ~t).sum(), (~pred & ~t).sum(), (~pred & t).sum(),
                      loss, target.shape[0])
+            return
+        if target.dim() == logits.dim():  # overlapping classes: each class on its own
+            pred, t = logits > 0, target > 0.5  # sigmoid > 0.5
+            s = lambda v: v.sum(dim=(0, 2, 3))
+            self.add_ml(torch.stack([s(pred & t), s(pred & ~t), s(~pred & t), s(~pred & ~t)], 1).cpu().numpy(),
+                        loss, target.shape[0])
             return
         k = logits.shape[1]
         conf = torch.bincount((target * k + logits.argmax(1)).flatten(), minlength=k * k).reshape(k, k)
@@ -223,6 +260,8 @@ class Counts:
         """Accuracy over all the pixels; precision, recall and IoU of the
         object, or with several classes their mean over the classes seen
         (in the truth or the prediction), and the IoU of each class."""
+        if self.ml is not None:
+            return self._result_ml()
         conf = self.conf if self.conf is not None else np.zeros((2, 2), np.int64)
         extra = {"disp_err": self.disp_err / self.disp_n} if self.disp_n else {}
         prec, rec, iou, per = [], [], [], []
@@ -245,6 +284,29 @@ class Counts:
             "accuracy": int(np.trace(conf)) / max(int(conf.sum()), 1),
             "precision": mean(prec), "recall": mean(rec), "iou": mean(iou),
         }
+
+
+    def _result_ml(self):
+        """Overlapping classes: each class is a yes / no of its own; the
+        means are over the classes seen, accuracy over the classes."""
+        prec, rec, iou, per, acc = [], [], [], [], []
+        for tp, fp, fn, tn in self.ml.tolist():
+            acc.append((tp + tn) / max(tp + fp + fn + tn, 1))
+            if tp + fp + fn == 0:
+                per.append(None)
+                continue
+            prec.append(tp / (tp + fp) if tp + fp else 0.0)
+            rec.append(tp / (tp + fn) if tp + fn else 0.0)
+            iou.append(tp / (tp + fp + fn))
+            per.append(iou[-1])
+        mean = lambda v: float(np.mean(v)) if v else 0.0
+        out = {"class_iou": per, "loss": self.loss / max(self.n, 1), "accuracy": mean(acc),
+               "precision": mean(prec), "recall": mean(rec), "iou": mean(iou)}
+        if self.objects:
+            tp, fp, fn, ious = self.objects
+            out.update(objects=tp + fn, objects_found=tp, objects_f1=2 * tp / max(2 * tp + fp + fn, 1),
+                       objects_iou=mean(ious))
+        return out
 
 
 class Trainer:
@@ -380,6 +442,17 @@ class Trainer:
         cfg["in_channels"] = storage.channels_of(ds_dir) or 3
         if not tracking:
             cfg["classes"] = storage.read_classes(ds_dir)
+            # overlapping classes: asked, or the masks of the dataset overlap
+            cfg["mask_bits"] = storage.read_overlap(ds_dir)
+            cfg["overlap"] = len(cfg["classes"]) > 1 and (cfg["mask_bits"] or bool(cfg.get("overlap")))
+            if cfg.get("groups"):
+                if not cfg["overlap"]:
+                    raise RuntimeError("Interchangeable classes need overlapping classes (a sigmoid per class)")
+                if cfg["framework"] != "pytorch":
+                    raise RuntimeError("Interchangeable classes train with PyTorch only (Settings)")
+                instances.parse_groups(cfg["groups"], len(cfg["classes"]))
+            else:
+                cfg["groups"] = None
         if tracking:
             cfg["frames"] = int(np.load(storage.labels_path(ds_dir, names[0]), mmap_mode="r").shape[0])
             if cfg["frames"] != cfg["in_channels"]:
@@ -493,16 +566,19 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
     nc = 1 if tracking else len(cfg.get("classes") or [0])
     # tracking: dates t - 1, t, t + 1 in; presence at t, dx, dy out
     n_in = 3 if tracking else cfg.get("in_channels", 3)
-    n_out = 3 if tracking else (1 if nc == 1 else nc + 1)
+    overlap = bool(cfg.get("overlap"))
+    n_out = 3 if tracking else out_channels(nc, overlap)
     if cfg.get("init_model"):
         model = init_torch_model(cfg, n_in, n_out).to(device)
     else:
         model = UNet(in_channels=n_in, out_channels=n_out, base=cfg["base"], depth=cfg["depth"]).to(device)
-    to_t = tracks_to_tensors if tracking else (lambda pairs: to_tensors(pairs, nc))
+    to_t = tracks_to_tensors if tracking else (lambda pairs: to_tensors(pairs, nc, overlap, cfg.get("mask_bits")))
 
     def loss_fn(out, y):
         if tracking:
             return tracking_loss(out, y)
+        if overlap:
+            return multilabel_loss(out, y)
         if nc > 1:
             return multiclass_loss(out, y)
         return F.binary_cross_entropy_with_logits(out, y) + dice_loss(out, y)
@@ -512,6 +588,27 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
 
     def dev(y):
         return tuple(v.to(device) for v in y) if tracking else y.to(device)
+
+    groups = instances.parse_groups(cfg.get("groups"), nc) if not tracking else []
+
+    def recolor(logits, y):
+        """Interchangeable classes: each object of the truth takes the class
+        of its group the network gives it most (neighbors apart)."""
+        if not groups:
+            return y
+        t = y.cpu().numpy()
+        return torch.from_numpy(np.stack([instances.recolor(t[i], None, groups) for i in range(len(t))])).to(y.device)
+
+    def count_objects(c, logits, y):
+        """Validation: objects found (IoU > 0.5), from the classes of the groups."""
+        if not groups:
+            return
+        pred = (logits > 0).cpu().numpy()
+        t = y.cpu().numpy() > 0.5
+        for i in range(len(t)):
+            po = [m for m, _, g in instances.objects(pred[i], groups) if g is not None]
+            to = [m for m, _, g in instances.objects(t[i], groups, min_size=1) if g is not None]
+            c.add_objects(*instances.match(po, to))
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(cfg["epochs"], 1))
     bs = cfg["batch_size"]
@@ -521,7 +618,8 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
                 message=(f"{len(train) // T} training images, {len(val) // T} validation images ({T} dates each)"
                          if tracking else f"{len(train)} training images, {len(val)} validation images")
                         + (f", {cfg['in_channels']} channels" if cfg.get("in_channels", 3) != 3 and not tracking else "")
-                        + (f", {nc} classes" if nc > 1 else "")
+                        + (f", {nc} {'overlapping ' if overlap else ''}classes" if nc > 1 else "")
+                        + (f", interchangeable {' | '.join('-'.join(str(k + 1) for k in g) for g in groups)}" if groups else "")
                         + (" · U-Net tracking, a window of 3 dates" if tracking else ""))
     out_path = storage.MODELS / f"{cfg['model_name']}.pt"
 
@@ -529,7 +627,8 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
         ckpt = {
             "format": "models_creator.unet.v1",
             "config": dict(model.config, **({"task": "tracking", "frames": T, "window": 3, "disp_scale": DISP_SCALE}
-                                            if tracking else {"classes": cfg["classes"]})),
+                                            if tracking else {"classes": cfg["classes"], "overlap": overlap,
+                                                             "groups": cfg.get("groups")})),
             "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
             "meta": trainer.meta(cfg, best, history),
         }
@@ -549,6 +648,7 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
             x, y = to_t(batch(train[b * bs:(b + 1) * bs], cfg.get("augment", True)))
             x, y = x.to(device), dev(y)
             logits = model(x)
+            y = recolor(logits, y)
             loss = loss_fn(logits, y)
             opt.zero_grad()
             loss.backward()
@@ -565,8 +665,10 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
                 x, y = to_t(batch(val[b:b + bs], False))
                 x, y = x.to(device), dev(y)
                 logits = model(x)
+                y = recolor(logits, y)
                 loss = loss_fn(logits, y)
                 count(va, logits, y, loss.item())
+                count_objects(va, logits, y)
         trainer.end_epoch(epoch, tr, va, opt.param_groups[0]["lr"], save)
     return out_path
 
@@ -594,6 +696,17 @@ def init_framework(cfg) -> str:
     return fw
 
 
+def out_channels(nc: int, overlap: bool) -> int:
+    """Outputs of a segmentation U-Net: one class 1, N classes N + 1 (softmax),
+    N overlapping classes N (a sigmoid each)."""
+    return nc if overlap else 1 if nc == 1 else nc + 1
+
+
+def outputs_text(n_out: int, overlap: bool) -> str:
+    return f"{n_out} overlapping classes" if overlap and n_out > 1 else \
+        "one class" if n_out == 1 else f"{n_out - 1} classes"
+
+
 def init_torch_model(cfg, n_in: int, n_out: int):
     """The U-Net of the model cfg["init_model"], with its weights; its size
     (base filters, depth) replaces the one of the form."""
@@ -613,6 +726,10 @@ def init_torch_model(cfg, n_in: int, n_out: int):
     except (KeyError, RuntimeError) as e:
         raise RuntimeError(f"{cfg['init_model']} is not a U-Net of this application ({e})")
     c = model.config
+    was = bool((obj.get("config") or {}).get("overlap"))
+    if not tracking and c["in_channels"] == n_in and (c["out_channels"] != n_out or was != bool(cfg.get("overlap"))):
+        raise RuntimeError(f"{cfg['init_model']} gives {outputs_text(c['out_channels'], was)}, this training "
+                           f"{outputs_text(n_out, bool(cfg.get('overlap')))}")
     if c["in_channels"] != n_in or c["out_channels"] != n_out:
         outs = lambda n: "one class" if n == 1 else f"{n - 1} classes"
         raise RuntimeError(f"{cfg['init_model']} takes {c['in_channels']} channel(s), the images of this dataset "

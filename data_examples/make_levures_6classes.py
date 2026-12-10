@@ -16,11 +16,18 @@ The classes are given as a coloring: each new object takes, at random, one
 of the 3 classes that no object within 3 px has; when all 3 are taken the
 cell is not put there (a bud is left out).
 
-    uv run data_examples/make_levures_6classes.py [count] [folder] [seed]
+    uv run data_examples/make_levures_6classes.py [count] [folder] [seed] [overlap]
 
 imgs/yeast_NN.png: 512 x 512, 8-bit gray.
 masks/yeast_NN_mask.png: the classes 0..6.
+
+With `overlap` the classes overlap: each object keeps its whole shape, also
+where another one lies over it, and the mask holds one bit per class (class
+k: bit k - 1, so 9 = classes 1 and 4: a bud over its mother); classes.json
+says so, and gives the classes their names. Two objects of the same class
+still never touch, now over their whole shapes.
 """
+import json
 import sys
 from pathlib import Path
 
@@ -31,6 +38,9 @@ from scipy.ndimage import binary_dilation
 from make_levures import S, bubble, debris, ellipse_q, smooth_noise, window
 
 OUT = Path(__file__).resolve().parent / "yeast_classes_10imgs_training"
+OUT_OVERLAP = Path(__file__).resolve().parent / "yeast_overlap_10imgs_training"
+NAMES = ["Cell A", "Cell B", "Cell C", "Bud A", "Bud B", "Bud C"]
+COLORS = ["#ff2d55", "#00e0ff", "#ffd23f", "#3ccf91", "#b36bff", "#ff8a00"]
 CELLS, BUDS = (1, 2, 3), (4, 5, 6)
 GAP = 3            # objects closer than this (px) count as neighbors
 MAX_COVER = 0.35   # a cell may hide at most this share of another one, or have it hidden
@@ -46,11 +56,16 @@ def shape(x, y, a, b, t):
     return (box, q) if (q < 1).any() else None
 
 
-def free_class(rng, inst, cls, box, inside, choices, own=0):
+def free_class(rng, inst, cls, box, inside, choices, own=0, bits=None):
     """A class among `choices` that no neighbor (an object within GAP px,
-    other than `own`) has, at random; None when they are all taken."""
+    other than `own`) has, at random; None when they are all taken. With
+    `bits` (overlapping classes) the neighbors are seen over their whole shapes."""
     y0, y1, x0, x1 = box
     near = binary_dilation(inside, iterations=GAP)
+    if bits is not None:
+        have = int(np.bitwise_or.reduce(bits[y0:y1, x0:x1][near], initial=0))
+        free = [c for c in choices if not have & (1 << (c - 1))]
+        return int(rng.choice(free)) if free else None
     ids = np.unique(inst[y0:y1, x0:x1][near])
     taken = {int(c) for c in np.unique(cls[y0:y1, x0:x1][near & np.isin(inst[y0:y1, x0:x1], ids[(ids > 0) & (ids != own)])])}
     free = [c for c in choices if c not in taken]
@@ -76,7 +91,7 @@ def paint(rng, delta, box, q, a, b, x, y, t, vacuole):
     delta[y0:y1, x0:x1] += d
 
 
-def place(rng, delta, inst, cls, n_id, x, y, a, b, t, choices, mother=0):
+def place(rng, delta, inst, cls, n_id, x, y, a, b, t, choices, mother=0, bits=None):
     """Puts an object (a cell, or a bud of `mother`) if it does not hide too
     much of another and a class is free; returns its id, or 0."""
     s = shape(x, y, a, b, t)
@@ -92,16 +107,18 @@ def place(rng, delta, inst, cls, n_id, x, y, a, b, t, choices, mother=0):
         for i, n in zip(*np.unique(under[under > 0], return_counts=True)):
             if n > MAX_COVER * (inst == i).sum():
                 return 0
-    c = free_class(rng, inst, cls, box, inside, choices)
+    c = free_class(rng, inst, cls, box, inside, choices, bits=bits)
     if c is None:
         return 0
     paint(rng, delta, box, q, a, b, x, y, t, vacuole=mother == 0 and rng.random() < 0.7)
     inst[y0:y1, x0:x1][inside] = n_id
     cls[y0:y1, x0:x1][inside] = c
+    if bits is not None:
+        bits[y0:y1, x0:x1][inside] |= np.uint8(1 << (c - 1))
     return n_id
 
 
-def make(rng):
+def make(rng, overlap=False):
     yy, xx = np.mgrid[0:S, 0:S] / S
     cx, cy = rng.uniform(0.3, 0.7, 2)
     light = 1 - 0.25 * ((xx - cx) ** 2 + (yy - cy) ** 2) + rng.normal(0, 0.04) * (xx - 0.5)
@@ -109,6 +126,7 @@ def make(rng):
     delta = np.zeros((S, S), np.float32)
     inst = np.zeros((S, S), np.int32)   # one number per object
     cls = np.zeros((S, S), np.uint8)
+    bits = np.zeros((S, S), np.uint8) if overlap else None
     n, placed, tries, n_id = rng.integers(15, 51), [], 0, 0
     while len(placed) < n and tries < 30 * n:
         tries += 1
@@ -122,7 +140,7 @@ def make(rng):
         else:
             x, y = rng.uniform(-5, S + 5, 2)   # may leave the image a bit
         a, t = r * rng.uniform(1.0, 1.18), rng.uniform(0, np.pi)
-        cell = place(rng, delta, inst, cls, n_id + 1, x, y, a, r, t, CELLS)
+        cell = place(rng, delta, inst, cls, n_id + 1, x, y, a, r, t, CELLS, bits=bits)
         if not cell:
             continue
         n_id += 1
@@ -131,7 +149,7 @@ def make(rng):
             ang = rng.uniform(0, 2 * np.pi)
             rb = r * rng.uniform(0.3, 0.75)
             bx, by = x + (r + 0.75 * rb) * np.cos(ang), y + (r + 0.75 * rb) * np.sin(ang)
-            if place(rng, delta, inst, cls, n_id + 1, bx, by, rb * rng.uniform(1.0, 1.15), rb, ang, BUDS, mother=cell):
+            if place(rng, delta, inst, cls, n_id + 1, bx, by, rb * rng.uniform(1.0, 1.15), rb, ang, BUDS, mother=cell, bits=bits):
                 n_id += 1
     for _ in range(rng.integers(5, 25)):
         debris(rng, delta)
@@ -140,20 +158,25 @@ def make(rng):
     img = (base + delta).clip(0, 255).astype(np.uint8)
     img = np.asarray(Image.fromarray(img).filter(ImageFilter.GaussianBlur(0.8)), np.float32)
     img += rng.normal(0, 4, img.shape)
-    return img.clip(0, 255).astype(np.uint8), cls, inst
+    return img.clip(0, 255).astype(np.uint8), bits if overlap else cls, inst
 
 
 def main():
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 10
-    out = Path(sys.argv[2]) if len(sys.argv) > 2 else OUT
-    seed = int(sys.argv[3]) if len(sys.argv) > 3 else 2026
+    overlap = "overlap" in sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "overlap"]
+    count = int(args[0]) if len(args) > 0 else 10
+    out = Path(args[1]) if len(args) > 1 else OUT_OVERLAP if overlap else OUT
+    seed = int(args[2]) if len(args) > 2 else 2026
     rng = np.random.default_rng(seed)
     (out / "imgs").mkdir(parents=True, exist_ok=True)
     (out / "masks").mkdir(parents=True, exist_ok=True)
     for k in range(1, count + 1):
-        img, cls, _ = make(rng)
+        img, cls, _ = make(rng, overlap)
         Image.fromarray(img, "L").save(out / "imgs" / f"yeast_{k:02d}.png")
         Image.fromarray(cls, "L").save(out / "masks" / f"yeast_{k:02d}_mask.png")
+    if overlap:
+        classes = [{"name": n, "color": c} for n, c in zip(NAMES, COLORS)]
+        (out / "classes.json").write_text(json.dumps({"overlap": True, "classes": classes}, indent=1), encoding="utf-8")
     print(f"{count} images in {out}")
 
 

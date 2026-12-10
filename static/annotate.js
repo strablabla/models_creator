@@ -1,6 +1,8 @@
 // Annotation tab: image + mask overlay, brush / eraser / polygon / rectangle / fill,
 // undo-redo, zoom and pan. The mask is a Uint8Array of 512x512 classes: 0 is the
 // background, 1..N the classes of the dataset (one class: 0/1, saved as 0/255).
+// With overlapping classes it holds one bit per class (class k: bit k - 1), so a
+// pixel may have several; painting sets the bit of the class picked, erasing clears it.
 (() => {
   const S = 512;
   const stage = $('#stage'), box = $('#canvases');
@@ -11,7 +13,7 @@
   const st = {
     ds: null, items: [], idx: -1, loadToken: 0,
     mask: new Uint8Array(S * S), undo: [], redo: [], dirty: false,
-    tool: 'brush', size: 20, classes: [{ name: 'Object', color: '#ff2d55' }], active: 1,
+    tool: 'brush', size: 20, classes: [{ name: 'Object', color: '#ff2d55' }], active: 1, overlap: false,
     view: { scale: 1, tx: 0, ty: 0 },
     drawing: false, last: null, poly: [], rect: null, panning: null, spaceDown: false, mouse: null,
   };
@@ -24,7 +26,7 @@
     requestAnimationFrame(() => {
       renderQueued = false;
       const id = maskX.createImageData(S, S), d = id.data, m = st.mask;
-      const cols = [[0, 0, 0], ...st.classes.map(c => hexToRgb(c.color))];
+      const cols = colorTable();
       const outline = $('#mask-outline').checked;
       for (let i = 0; i < S * S; i++) {
         const v = m[i];
@@ -40,6 +42,18 @@
       }
       maskX.putImageData(id, 0, 0);
       drawUI();
+    });
+  }
+
+  // the color of each mask value; with overlapping classes the mean of the
+  // colors of its classes
+  function colorTable() {
+    const rgb = st.classes.map(c => hexToRgb(c.color));
+    if (!st.overlap) return [[0, 0, 0], ...rgb];
+    return Array.from({ length: 256 }, (_, v) => {
+      const on = rgb.filter((_, k) => v & (1 << k));
+      if (!on.length) return v ? [255, 255, 255] : [0, 0, 0];
+      return [0, 1, 2].map(j => Math.round(on.reduce((a, c) => a + c[j], 0) / on.length));
     });
   }
 
@@ -120,14 +134,16 @@
 
   // "keep other classes": painting changes only the background (and the pixels
   // of its class), erasing only the pixels of the class picked
-  const protect = () => st.classes.length > 1 && $('#an-protect').checked;
+  const protect = () => !st.overlap && st.classes.length > 1 && $('#an-protect').checked;
+  const bit = () => 1 << (st.active - 1);
   function put(i, v) {
     const m = st.mask;
-    if (!protect() || (v ? m[i] === 0 || m[i] === v : m[i] === st.active)) m[i] = v;
+    if (st.overlap) m[i] = v ? m[i] | bit() : m[i] & ~bit();
+    else if (!protect() || (v ? m[i] === 0 || m[i] === v : m[i] === st.active)) m[i] = v;
   }
 
   function stamp(cx, cy, v) {
-    const r = st.size / 2, m = st.mask, keep = protect();
+    const r = st.size / 2, m = st.mask, keep = protect() || st.overlap;
     const r2 = r * r;
     const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(S - 1, Math.ceil(cy + r));
     for (let y = y0; y <= y1; y++) {
@@ -179,6 +195,8 @@
     const x0 = Math.floor(px), y0 = Math.floor(py);
     if (x0 < 0 || y0 < 0 || x0 >= S || y0 >= S) return;
     const m = st.mask, from = m[y0 * S + x0];
+    // overlapping classes: the region of the same classes gets (or loses) the class picked
+    if (st.overlap) v = v ? from | bit() : from & ~bit();
     if (from === v) return;
     pushUndo();
     const stack = [y0 * S + x0];
@@ -317,7 +335,7 @@
   }
   $('#undo').addEventListener('click', undo);
   $('#redo').addEventListener('click', redo);
-  $('#invert').addEventListener('click', () => { if (st.idx < 0) return; pushUndo(); const a = st.active, m = st.mask; for (let i = 0; i < S * S; i++) m[i] = m[i] === 0 ? a : m[i] === a ? 0 : m[i]; changed(); });
+  $('#invert').addEventListener('click', () => { if (st.idx < 0) return; pushUndo(); const a = st.active, m = st.mask, b = bit(); for (let i = 0; i < S * S; i++) m[i] = st.overlap ? m[i] ^ b : m[i] === 0 ? a : m[i] === a ? 0 : m[i]; changed(); });
   $('#clear').addEventListener('click', () => { if (st.idx < 0) return; pushUndo(); st.mask.fill(0); changed(); });
   $('#fit').addEventListener('click', fit);
   $('#save').addEventListener('click', () => save());
@@ -380,7 +398,8 @@
     c.width = c.height = S;
     const x = c.getContext('2d'), id = x.createImageData(S, S), d = id.data;
     let any = false;
-    const one = st.classes.length === 1;  // one class: 0 / 255; several: the class numbers
+    // one class: 0 / 255; several: the class numbers; overlapping: the bits
+    const one = st.classes.length === 1 && !st.overlap;
     for (let i = 0; i < S * S; i++) {
       const v = one ? (st.mask[i] ? 255 : 0) : st.mask[i];
       if (v) any = true;
@@ -433,8 +452,11 @@
       x.drawImage(mask, 0, 0, S, S);
       const d = x.getImageData(0, 0, S, S).data;
       const m = new Uint8Array(S * S);
-      const one = st.classes.length === 1;  // 255 is class 1
-      for (let k = 0; k < S * S; k++) { const v = d[k * 4]; m[k] = one ? (v > 0 ? 1 : 0) : v === 255 ? 1 : v; }
+      const one = st.classes.length === 1, full = (1 << st.classes.length) - 1;  // 255 is class 1
+      for (let k = 0; k < S * S; k++) {
+        const v = d[k * 4];
+        m[k] = st.overlap ? v & full : one ? (v > 0 ? 1 : 0) : v === 255 ? 1 : v;
+      }
       st.mask = m;
       st.undo = []; st.redo = []; st.poly = []; st.dirty = false;
       $('#stage-empty').classList.add('hidden');
@@ -545,8 +567,35 @@
       if (rm) rm.addEventListener('click', () => removeClass(k));
       el.appendChild(row);
     });
-    $('#an-protect').closest('label').classList.toggle('hidden', st.classes.length < 2);
+    $('#an-protect').closest('label').classList.toggle('hidden', st.classes.length < 2 || st.overlap);
+    $('#an-overlap').checked = st.overlap;
+    $('#an-overlap-note').classList.toggle('hidden', !st.overlap);
   }
+
+  // overlapping classes on / off: the server turns the masks into bits, or back
+  $('#an-overlap').addEventListener('change', async e => {
+    const on = e.target.checked;
+    e.target.checked = st.overlap;
+    if (!st.ds) return;
+    if (on && st.classes.length > 8) { toast('At most 8 classes can overlap', true); return; }
+    if (!(await askConfirm(on
+      ? 'A pixel may then have several classes: painting adds the class picked without removing the others, ' +
+        'and the network trained on this dataset gives each class on its own (a sigmoid and a threshold per class). ' +
+        'The masks drawn so far are kept.'
+      : 'Each pixel then has one class: where several classes overlap, the pixel keeps the last of them (highest number).',
+      { title: on ? 'Overlapping classes?' : 'One class per pixel?', ok: on ? 'Allow overlaps' : 'One class per pixel', danger: !on }))) return;
+    if (st.dirty && !(await save())) return;
+    try {
+      const r = await api(`/api/datasets/${enc(st.ds)}/overlap`, { method: 'PUT', json: { overlap: on } });
+      st.overlap = r.overlap;
+      st.classes = r.classes;
+    } catch (err) { toast(err.message, true); return; }
+    renderClasses();
+    refreshDatasets();
+    const i = st.idx;
+    st.idx = -1;
+    if (i >= 0) go(i);
+  });
 
   function setActive(k) {
     if (k < 1 || k > st.classes.length) return;
@@ -567,7 +616,8 @@
   $('#an-add-class').addEventListener('click', async () => {
     if (!st.ds) return;
     const k = st.classes.length + 1;
-    const n = await askText(st.classes.length === 1
+    if (st.overlap && st.classes.length >= 8) { toast('At most 8 classes can overlap', true); return; }
+    const n = await askText(st.classes.length === 1 && !st.overlap
       ? 'The masks of this dataset then hold one class per pixel; what is drawn so far stays the first class.' : '',
       `Class ${k}`, { title: 'New class', ok: 'Add' });
     if (!n) return;
@@ -604,6 +654,7 @@
     $('#an-dataset').value = name;
     if (!name) { st.items = []; renderList(); showEmpty('Import a dataset in the Data tab.'); return; }
     st.classes = await api(`/api/datasets/${enc(name)}/classes`);
+    st.overlap = (await api(`/api/datasets/${enc(name)}/overlap`)).overlap;
     st.active = 1;
     renderClasses();
     st.items = await api(`/api/datasets/${enc(name)}/items`);
@@ -633,7 +684,7 @@
     const { imgs, masks } = classify(files);
     if (!imgs.length) return;
     const prog = $('#import-progress');
-    const r = await uploadToDataset(st.ds, imgs, masks, prog);
+    const r = await uploadToDataset(st.ds, imgs, masks, prog, classesFile(files));
     toast(`${r.images} images in "${st.ds}"` + (r.errors.length ? ` — ${r.errors.length} error(s)` : ''), r.errors.length > 0);
     const cur = st.items[st.idx]?.name;
     st.items = await api(`/api/datasets/${enc(st.ds)}/items`);
