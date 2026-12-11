@@ -1,0 +1,21 @@
+{
+ "overlap": true,
+ "classes": [
+  {
+   "name": "Worm A",
+   "color": "#ff2d55"
+  },
+  {
+   "name": "Worm B",
+   "color": "#00e0ff"
+  },
+  {
+   "name": "Worm C",
+   "color": "#ffd23f"
+  },
+  {
+   "name": "Egg",
+   "color": "#3ccf91"
+  }
+ ]
+}
