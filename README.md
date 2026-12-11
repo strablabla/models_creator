@@ -12,7 +12,8 @@ One file, the same for Windows and Linux: **`install.cmd`**.
 - **Linux**: in a terminal, `sh install.cmd`.
 
 It installs [uv](https://docs.astral.sh/uv/) if it is missing. uv then installs Python 3.12
-and the libraries into `.venv`. This takes a few GB, mostly PyTorch, TensorFlow and nnU-Net, and needs
+and the libraries into `.venv`, with the PyTorch that suits the machine (see
+[Computation](#computation)). This takes a few GB, mostly PyTorch, TensorFlow and nnU-Net, and needs
 an Internet connection. The installer then puts a "Models creator" icon on the Desktop and in
 the applications menu (the Start menu on Windows), and offers to start the application.
 Nothing is installed outside this folder, except uv (in `~/.local/bin`) and Python (in uv's
@@ -33,7 +34,7 @@ browser allows it.
 To see the server's messages live, for example when it does not start:
 
 ```
-uv run launch.py --console
+uv run --no-sync launch.py --console
 ```
 
 then open http://127.0.0.1:8765.
@@ -191,7 +192,7 @@ still get one gray channel.
 t = 0…8, with 2 to 5 disks moving in the plane from one date to the next, and blobs seen at
 one date only. The mask of an image is the track of each disk, the area it sweeps from t = 0
 to t = 8; the blobs are not in it, so the network has to look at all the channels.
-`data_examples/make_traces_9ch.py` builds it again (`uv run data_examples/make_traces_9ch.py`).
+`data_examples/make_traces_9ch.py` builds it again (`uv run --no-sync data_examples/make_traces_9ch.py`).
 `data_examples/traces_9ch_test/` holds 6 other images of the same kind, with their masks, to
 test a model in Inference: a U-Net trained on `traces_9ch` (PyTorch, 16 base filters, 40
 epochs, about 14 minutes on a CPU) found their tracks with a mean IoU of 0.95.
@@ -547,11 +548,16 @@ TorchScript) and for nnU-Net checkpoints, and `keras.models.load_model` in safe 
 
 ## Computation
 
-The PyTorch that gets installed is the CUDA version, on Windows too (from the PyTorch
-index, CUDA 13.2, set in `pyproject.toml`) and on Linux. With an NVIDIA card whose driver
-supports CUDA 13.2 or newer (`nvidia-smi` shows it), the application uses the GPU
-automatically, unless Settings > device is "CPU only"; otherwise it computes on the CPU.
-Info shows which device is used. On a CPU, keep a small network (8 or 16 base filters).
+`install.cmd` chooses the PyTorch build. It takes the CUDA 13.2 build when `nvidia-smi` shows
+a driver for CUDA 13 and a card that CUDA 13 supports (compute capability 7.5 or more: RTX
+20xx and newer). Otherwise it takes the CPU build, which is smaller and computes just as fast
+on the CPU. It prints its choice ("PyTorch: cpu" or "PyTorch: cu132"). To force one, set
+`MC_TORCH=cpu` or `MC_TORCH=cu132` before running it; by hand, it is
+`uv sync --group cpu` or `uv sync --group cu132`. A plain `uv sync`, or `uv run` without
+`--no-sync`, puts back PyTorch from PyPI (the CPU build on Windows).
+
+With the CUDA build, the application uses the GPU automatically, unless Settings > device is
+"CPU only"; otherwise it computes on the CPU. Info shows which device is used. On a CPU, keep a small network (8 or 16 base filters).
 Measured on a Xeon W-2223, per image and per epoch: 0.3 s with 8 filters, 0.6 s with 16,
 1.5 s with 32, so about 1 minute per epoch for 100 images with 16 filters.
 
