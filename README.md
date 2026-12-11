@@ -335,7 +335,10 @@ with the best model and gives their Dice. Its log can be unfolded under the curv
 nnU-Net model, then drop images.
 They can be of any size: the prediction is made at 512×512, then brought back to the image's
 size. Results show as a mosaic, or stacked with a before/after slider. Image size (slider or
-Ctrl + wheel), opacity, color and threshold can be adjusted. Results can be downloaded as a
+Ctrl + wheel), opacity, color and threshold can be adjusted. **Zoom**: Shift + wheel on an image
+zooms at the cursor (up to ×40, the pixels sharp from ×4), a drag moves the view, a
+double-click shows the whole image again; when comparing two models, both show the same
+area. Results can be downloaded as a
 zip, or copied into a dataset to be corrected in Annotation. A model of N channels takes
 images of N channels (TIFF, as in Data); an image with another number of channels is
 refused, with both numbers in the message.
