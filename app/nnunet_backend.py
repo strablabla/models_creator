@@ -586,7 +586,12 @@ def run_session(sid: str, model: str, mirroring: bool, again: bool):
     return {"queued": queued, "errors": errors}
 
 
-_worker = {"t": None}
+_worker = {"t": None, "running": False}
+
+
+def busy() -> bool:
+    """3D predictions waiting or running (lifecycle.py does not stop the server then)."""
+    return _worker["running"] or not _jobs.empty()
 
 
 def _ensure_worker():
@@ -598,30 +603,38 @@ def _ensure_worker():
 def _work():
     while True:
         sid, item, model, mirroring = _jobs.get()
+        _worker["running"] = True
         try:
-            d = session_dir(sid)
-        except (ValueError, FileNotFoundError):
-            continue  # session cleared
-        meta = volumes.read_meta(d)
-        if meta["items"].get(item, {}).get("model") != model:
-            continue  # queued again with another model since
-        _update_item(d, item, status="running", started=time.time())
+            _predict_one(sid, item, model, mirroring)
+        finally:
+            _worker["running"] = False
+
+
+def _predict_one(sid, item, model, mirroring):
+    try:
+        d = session_dir(sid)
+    except (ValueError, FileNotFoundError):
+        return  # session cleared
+    meta = volumes.read_meta(d)
+    if meta["items"].get(item, {}).get("model") != model:
+        return  # queued again with another model since
+    _update_item(d, item, status="running", started=time.time())
+    try:
+        predictor, _ = load_predictor(model_dir(model), mirroring)
+        arr = np.load(d / "imgs" / f"{item}.npy")
+        t0 = time.time()
+        seg = predict_volume(predictor, arr, meta["items"][item].get("spacing", [1, 1, 1]))
+        if not (d / "imgs" / f"{item}.npy").exists():
+            return
+        np.save(d / "labels" / f"{item}.npy", seg)
+        counts = np.bincount(seg.ravel(), minlength=int(seg.max()) + 1)
+        _update_item(d, item, status="done", seconds=round(time.time() - t0, 1),
+                     coverage=[float(c) / seg.size for c in counts[1:]])
+    except Exception as e:
         try:
-            predictor, _ = load_predictor(model_dir(model), mirroring)
-            arr = np.load(d / "imgs" / f"{item}.npy")
-            t0 = time.time()
-            seg = predict_volume(predictor, arr, meta["items"][item].get("spacing", [1, 1, 1]))
-            if not (d / "imgs" / f"{item}.npy").exists():
-                continue
-            np.save(d / "labels" / f"{item}.npy", seg)
-            counts = np.bincount(seg.ravel(), minlength=int(seg.max()) + 1)
-            _update_item(d, item, status="done", seconds=round(time.time() - t0, 1),
-                         coverage=[float(c) / seg.size for c in counts[1:]])
-        except Exception as e:
-            try:
-                _update_item(d, item, status="error", error=str(e))
-            except Exception:
-                pass
+            _update_item(d, item, status="error", error=str(e))
+        except Exception:
+            pass
 
 
 def session_state(sid: str) -> dict:

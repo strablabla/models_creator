@@ -86,12 +86,14 @@ let SETTINGS = null;
     renderNetwork();
     seg('set-theme', SETTINGS.theme);
     seg('set-device', SETTINGS.device);
+    seg('set-idle-stop', String(SETTINGS.idle_stop));
     if (document.activeElement !== $('#set-threads')) $('#set-threads').value = SETTINGS.threads;
     renderFrameworks();
   }
 
   $$('#set-theme button').forEach(b => b.addEventListener('click', () => { applyTheme(b.dataset.v); save({ theme: b.dataset.v }); }));
   $$('#set-device button').forEach(b => b.addEventListener('click', () => save({ device: b.dataset.v })));
+  $$('#set-idle-stop button').forEach(b => b.addEventListener('click', () => save({ idle_stop: +b.dataset.v })));
   $$('#set-network button').forEach(b => b.addEventListener('click', async () => {
     if (b.dataset.v === SETTINGS.network) return;
     if (b.dataset.v === 'open' && !(await askConfirm('There is no password: anyone who reaches it can change or delete the data.',

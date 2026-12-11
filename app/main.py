@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from . import inference, netaccess, nnunet_backend, settings, storage, sysinfo, tracking, volumes
+from . import inference, lifecycle, netaccess, nnunet_backend, settings, storage, sysinfo, tracking, volumes
 from .training import pick_device, trainer
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -33,6 +33,7 @@ class RevalidatedStatic(StaticFiles):
 app = FastAPI(title="Models creator")
 app.mount("/static", RevalidatedStatic(directory=STATIC), name="static")
 app.add_middleware(netaccess.AccessCheck)  # this computer only, unless Settings > Network says open
+lifecycle.start()  # started by the Desktop icon: stops once no page is open (Settings > Stop when closed)
 
 NO_CACHE = {"Cache-Control": "no-store"}
 
@@ -455,6 +456,14 @@ def delete_model(name: str):
 
 
 # ---------------- settings ----------------
+
+@app.post("/api/alive")
+def alive():
+    """An open page says it is there, every 15 s (lifecycle.py: the server
+    stops once no page has been open for Settings > idle_stop seconds)."""
+    lifecycle.alive()
+    return {"ok": True, "watching": lifecycle.enabled()}
+
 
 @app.post("/api/shutdown")
 def shutdown():

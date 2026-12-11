@@ -499,6 +499,15 @@
           <div class="muted small" id="set-threads-help">0 = framework default.</div></div>
         <div class="group"><input type="number" id="set-threads" min="0" max="256" step="1" style="width:80px"></div>
       </div>
+      <div class="setting">
+        <div><div class="s-title">Stop when closed</div>
+          <div class="muted small">The server started by the Desktop icon stops once no page of the application has been open
+            for this long, so that closing the browser does not leave it running. Never while a training or 3D predictions run:
+            it waits for their end. Quit stops it at once.</div></div>
+        <div class="group seg" id="set-idle-stop">
+          <button data-v="120">after 2 min</button><button data-v="900">after 15 min</button><button data-v="0">never</button>
+        </div>
+      </div>
       <div class="muted small" id="set-restart-note"></div>
     </div>
 

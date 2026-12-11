@@ -226,6 +226,12 @@ function refreshHeader() {
 bus.on('settings', refreshHeader);
 refreshHeader();
 
+// ---------- presence: the server stops once no page is open (app/lifecycle.py) ----------
+const sayAlive = () => fetch('/api/alive', { method: 'POST', keepalive: true }).catch(() => {});
+sayAlive();
+setInterval(sayAlive, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sayAlive(); });
+
 // ---------- Quit: stop the server, then close the window ----------
 $('#quit').addEventListener('click', async () => {
   let training = false;

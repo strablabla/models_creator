@@ -3,11 +3,14 @@ shortcut runs, on Windows and on Linux.
 
 - If the application is already running, it only opens the page.
 - Otherwise it starts the server in the background, with no window, writes
-  its messages to logs/server.log, and opens the page once it answers.
+  its messages to logs/server.log, and opens the page once it answers. That
+  server stops on its own once no page of it has been open for a while
+  (Settings > "Stop when closed", app/lifecycle.py), unless it is working.
 
     launch.py            what the shortcut does
     launch.py --console  runs the server in this terminal, messages on screen
-                         (to look into a server that does not start)
+                         (to look into a server that does not start); it does
+                         not stop on its own
 """
 import os
 import subprocess
@@ -65,12 +68,13 @@ def main():
         webbrowser.open(URL)
         return
     log_path, log = open_log()
+    env = dict(os.environ, MODELS_CREATOR_IDLE_STOP="1")  # app/lifecycle.py
     if os.name == "nt":
         opts = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
     else:
         opts = {"start_new_session": True}  # survives the closing of the terminal or launcher
     proc = subprocess.Popen([console_python()] + SERVER, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, **opts)
+                            stdin=subprocess.DEVNULL, env=env, **opts)
     for _ in range(240):
         time.sleep(0.5)
         if answers():
