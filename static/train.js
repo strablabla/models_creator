@@ -519,18 +519,34 @@
 
   // ---------- models ----------
   window.MODELS = [];
+  // the images of the training: those it used (train + validation), else (a model
+  // trained before they were recorded) those of its dataset now
+  function imagesText(m, unit = 'image') {
+    const im = m.images, pl = n => `${n} ${unit}${n === 1 ? '' : 's'}`;
+    if (im && im.train != null) return ` · ${pl(im.train + im.val)} (${im.train} train, ${im.val} val)`;
+    return `<span class="ds-now" data-ds="${escapeHtml(m.dataset)}" data-unit="${unit}"
+      title="The number of images used was not recorded for this model: its dataset has this many now"></span>`;
+  }
+  function fillDatasetCounts() {
+    for (const e of $$('#model-list .ds-now')) {
+      const u = e.dataset.unit, d = (u === 'volume' ? VOLUME_SETS : DATASETS).find(x => x.name === e.dataset.ds);
+      const n = d ? d.count : null;
+      e.textContent = n != null ? ` · ${n} ${u}${n === 1 ? '' : 's'} in the dataset now` : '';
+    }
+  }
+  bus.on('datasets', fillDatasetCounts);
   function modelDetails(m) {
     const b = m.best;
     if (m.framework === 'nnunet') {
       const c = m.config || {};
       const cls = (m.classes || []).map(x => x.name).join(', ');
-      return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}" · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}${m.size_mb} MB
+      return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}"${imagesText(m, 'volume')} · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}model ${m.size_mb} MB
           <br>${c.configuration || ''}${c.patch_size ? `, patch ${c.patch_size.join('×')}` : ''}${c.folds > 1 ? `, ${c.folds} folds` : ''}${cls ? ` · ${escapeHtml(cls)}` : ''}
           ${m.init_model ? `<br>started from "${escapeHtml(m.init_model)}"` : ''}</div>
         ${b ? `<div class="small">epoch ${b.epoch} · EMA pseudo Dice ${fmtPct(b.val.ema_dice)}${m.validation && m.validation.dice != null ? ` · validation Dice ${fmtPct(m.validation.dice)}` : ''}</div>` : ''}
         ${trained(m)}`;
     }
-    return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}" · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}${m.size_mb} MB
+    return `<div class="muted small">${m.dataset ? `dataset "${escapeHtml(m.dataset)}"${imagesText(m)} · ` : ''}${m.date ? m.date.replace('T', ' ') + ' · ' : ''}model ${m.size_mb} MB
           ${m.config ? `<br>${m.config.task === 'tracking' ? `<b>tracking</b>, ${m.config.frames} dates · ` : ''}${m.config.base} base filters, depth ${m.config.depth}${m.config.classes && m.config.classes.length > 1 ? ` · ${m.config.classes.length} ${m.config.overlap ? 'overlapping ' : ''}classes` : ''}${m.config.groups ? `, interchangeable ${groupsText(m.config.groups)}` : ''}${m.config.in_channels && m.config.in_channels !== 3 ? ` · ${m.config.in_channels} channels in` : ''}` : ''}
           ${m.init_model ? `<br>started from "${escapeHtml(m.init_model)}"` : ''}</div>
         ${b ? `<div class="small">best epoch ${b.epoch} · loss ${fmtNum(b.val.loss, 3)} · ${b.val.disp_err != null
@@ -586,6 +602,7 @@
     }
     if (viewing && !MODELS.some(m => m.name === viewing.name)) closeView();  // deleted
     markViewed();
+    fillDatasetCounts();
   }
   window.refreshModels = refreshModels;
   refreshModels();

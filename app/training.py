@@ -540,6 +540,7 @@ class Trainer:
             "framework": cfg["framework"], "dataset": cfg["dataset"], "epoch": best["epoch"],
             "train_config": cfg, "best": best, "history": history, "size": storage.SIZE,
             "date": datetime.now().isoformat(timespec="seconds"), "total_seconds": self.elapsed(),
+            "images": self.status.get("images"),  # {train, val}: the images the training used
         }
 
 
@@ -637,7 +638,8 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
     bs = cfg["batch_size"]
     batches = (len(train) + bs - 1) // bs
     trainer.set(state="running", device=f"PyTorch {torch.__version__} · {device}", n_train=len(train),
-                n_val=len(val), params=count_parameters(model), batches=batches,
+                n_val=len(val), images={"train": len(train) // T if tracking else len(train),
+                                        "val": len(val) // T if tracking else len(val)}, params=count_parameters(model), batches=batches,
                 message=(f"{len(train) // T} training images, {len(val) // T} validation images ({T} dates each)"
                          if tracking else f"{len(train)} training images, {len(val)} validation images")
                         + (f", {cfg['in_channels']} channels" if cfg.get("in_channels", 3) != 3 and not tracking else "")

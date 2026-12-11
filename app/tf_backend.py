@@ -188,7 +188,7 @@ def train(trainer, cfg, train_names, val_names, batch, rng):
 
     dev = info()["device_used"]
     trainer.set(state="running", device=f"TensorFlow {tf.__version__} · {dev}", n_train=len(train_names),
-                n_val=len(val_names), params=int(model.count_params()), batches=batches,
+                n_val=len(val_names), images={"train": len(train_names), "val": len(val_names)}, params=int(model.count_params()), batches=batches,
                 message=f"{len(train_names)} training images, {len(val_names)} validation images"
                         + (f", {nc} {'overlapping ' if overlap else ''}classes" if nc > 1 else ""))
     out_path = storage.MODELS / f"{cfg['model_name']}.keras"

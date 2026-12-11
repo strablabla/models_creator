@@ -131,6 +131,8 @@ def model_summary(d: Path) -> dict:
     return {
         "name": d.name[: -len(SUFFIX)], "file": d.name, "framework": "nnunet",
         "size_mb": round(size / 1e6, 1), "dataset": meta.get("dataset"), "date": meta.get("date"),
+        "images": ({"train": len(meta["split"]["train"]), "val": len(meta["split"]["val"])}
+                   if isinstance(meta.get("split"), dict) else None),
         "epoch": meta.get("epoch"), "best": meta.get("best"), "validation": meta.get("validation"),
         "total_seconds": meta.get("total_seconds"),
         "config": {"configuration": cfg_name, "patch_size": conf.get("patch_size"),
