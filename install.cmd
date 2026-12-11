@@ -19,9 +19,20 @@
 :;     else wget -qO- https://astral.sh/uv/install.sh | sh; fi
 :;     UV="$HOME/.local/bin/uv"
 :; fi
+:; # PyTorch: the CUDA build (cu132) with an NVIDIA card that CUDA 13 supports
+:; # (compute capability 7.5 or more) and a driver for CUDA 13, else the CPU build.
+:; # MC_TORCH=cpu or MC_TORCH=cu132 forces one.
+:; TORCH="${MC_TORCH:-}"
+:; if [ -z "$TORCH" ]; then
+:;     TORCH=cpu
+:;     V="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: *\([0-9]*\).*/\1/p' | head -n 1)"
+:;     C="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1)"
+:;     if [ "${V:-0}" -ge 13 ] && awk -v c="$C" 'BEGIN { exit !(c + 0 >= 7.5) }'; then TORCH=cu132; fi
+:; fi
+:; echo "PyTorch: $TORCH"
 :; echo "Installing Python and the libraries (the first time: several minutes)..."
-:; "$UV" sync
-:; exec "$UV" run python -m app.installer "$@"
+:; "$UV" sync --group "$TORCH"
+:; exec "$UV" run --no-sync python -m app.installer "$@"
 :; exit $?
 @echo off
 cd /d "%~dp0"
@@ -37,13 +48,17 @@ if not "%UV%"=="uv" if not exist "%UV%" (
     pause
     exit /b 1
 )
+set "TORCH=%MC_TORCH%"
+if not defined TORCH for /f %%t in ('powershell -NoProfile -Command "$t = 'cpu'; try { $v = (nvidia-smi) -join ' '; $c = [double]@(nvidia-smi --query-gpu=compute_cap --format=csv,noheader)[0]; if ($v -match 'CUDA Version: *(\d+)' -and [int]$Matches[1] -ge 13 -and $c -ge 7.5) { $t = 'cu132' } } catch {}; $t"') do set "TORCH=%%t"
+if not defined TORCH set "TORCH=cpu"
+echo PyTorch: %TORCH%
 echo Installing Python and the libraries ^(the first time: several minutes^)...
-"%UV%" sync
+"%UV%" sync --group %TORCH%
 if errorlevel 1 (
     echo.
     echo The installation failed: see the messages above.
     pause
     exit /b 1
 )
-"%UV%" run python -m app.installer %*
+"%UV%" run --no-sync python -m app.installer %*
 pause
