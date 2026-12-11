@@ -340,6 +340,14 @@ zip, or copied into a dataset to be corrected in Annotation. A model of N channe
 images of N channels (TIFF, as in Data); an image with another number of channels is
 refused, with both numbers in the message.
 
+*Comparing two models*: under the model, **Compare with** a second one (2D). The same images
+are then predicted by both, and each card shows them side by side (A and B, each with its
+share of the image, and its objects when they are separated). In Stacked mode, the
+before/after slider moves in both at once. Each model separates its objects with its own
+method, channels for a model with interchangeable classes and shapes otherwise, unless
+**Separate** is pressed, which applies the chosen method to both. The zip and → Dataset take
+the first model's results.
+
 A model of several classes shows each class in its color, with the share of the image of
 each one under it (the threshold does not apply: each pixel gets its likeliest class). Its
 masks hold the class numbers; → Dataset gives a dataset of one class the model's classes,
