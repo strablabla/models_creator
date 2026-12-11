@@ -31,6 +31,13 @@ the page. The server's messages go to `logs/server.log`.
 The **Quit** button, at the top right, stops the server and closes the window when the
 browser allows it.
 
+Closing the browser also stops it, after a while: each open page tells the server it is
+there every 15 s, and the server started by the icon stops once no page has been open for
+2 minutes. It never stops while a training or 3D predictions run; it waits for their end,
+so a training can be left to run with the browser closed. Settings > **Stop when closed**
+sets the delay (2 or 15 minutes, or never). A server started by hand (`launch.py --console`,
+`uvicorn`) does not stop on its own.
+
 To see the server's messages live, for example when it does not start:
 
 ```

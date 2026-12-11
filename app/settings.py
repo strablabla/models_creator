@@ -11,6 +11,7 @@ DEFAULTS = {
     "device": "auto",         # auto (GPU when usable) | cpu
     "threads": 0,             # CPU threads, 0 = framework default
     "network": "local",       # local (this computer only) | open (other computers too)
+    "idle_stop": 120,         # s without any open page before the server stops (0 = never), see lifecycle.py
 }
 CHOICES = {
     "theme": ("dark", "light", "system"),
@@ -49,6 +50,8 @@ def update(changes: dict) -> dict:
             raise ValueError(f"{k} must be one of {', '.join(CHOICES[k])}")
         if k == "threads" and (not isinstance(v, int) or not 0 <= v <= 256):
             raise ValueError("threads must be between 0 and 256")
+        if k == "idle_stop" and (isinstance(v, bool) or not isinstance(v, int) or not (v == 0 or 60 <= v <= 86400)):
+            raise ValueError("idle_stop must be 0 (never) or between 60 and 86400 s")
         cur[k] = v
     with _lock:
         tmp = PATH.with_suffix(".tmp")
