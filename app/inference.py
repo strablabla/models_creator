@@ -123,7 +123,7 @@ def model_summary(path: Path):
         obj = torch.load(str(path), map_location="cpu", weights_only=True)
         meta = obj.get("meta", {}) if isinstance(obj, dict) else {}
         cfg = obj.get("config") if isinstance(obj, dict) else None
-    out.update(dataset=meta.get("dataset"), date=meta.get("date"), epoch=meta.get("epoch"),
+    out.update(dataset=meta.get("dataset"), images=meta.get("images"), date=meta.get("date"), epoch=meta.get("epoch"),
                best=meta.get("best"), config=cfg, total_seconds=storage.training_seconds(meta), train_config=meta.get("train_config"), init_model=_started_from(meta.get("train_config") or {}))
     return out
 

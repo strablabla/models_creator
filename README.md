@@ -282,6 +282,9 @@ model instead (that is "Start from" below).
 interchangeable classes, the move error for tracking. **Scores** shows its curves again,
 epoch by epoch, in the panel above, with the best epoch marked (dotted line) and the metrics
 of that epoch, also while another training runs; **close** goes back to the training.
+A card also gives the number of images the training used (training + validation). Models
+trained before this number was recorded give instead the images their dataset has now. The
+size it gives is that of the model file.
 
 ### Correcting predictions and training again
 
