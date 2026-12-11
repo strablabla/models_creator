@@ -278,6 +278,8 @@
     <div class="drop" id="model-drop">
       <div class="drop-title">1. Model</div>
       <select id="inf-model"></select>
+      <label class="small only-2d compare-row" title="The same images also predicted with this model, shown side by side with the first one">Compare with
+        <select id="inf-model2"></select></label>
       <div class="muted">or drop a model file here<br><b>.pt</b> (PyTorch) · <b>.keras</b> / <b>.h5</b> (TensorFlow) · <b>.zip</b> (nnU-Net)</div>
       <label class="btn">Choose a model…<input type="file" id="model-pick" accept=".pt,.pth,.keras,.h5,.zip" hidden></label>
     </div>
@@ -315,8 +317,8 @@
     </div>
     <span class="spacer"></span>
     <span id="inf-count" class="muted"></span>
-    <button id="inf-zip">Download (zip)</button>
-    <button id="inf-to-ds" title="Copy images and predicted masks into a dataset, to correct them in Annotation">→ Dataset</button>
+    <button id="inf-zip" title="The images, masks and objects of the first model">Download (zip)</button>
+    <button id="inf-to-ds" title="Copy images and predicted masks (of the first model) into a dataset, to correct them in Annotation">→ Dataset</button>
     <button id="inf-clear">Clear</button>
   </div>
   <div class="inst-bar hidden" id="inf-inst">
