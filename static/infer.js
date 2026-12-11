@@ -273,6 +273,7 @@
     $('.nm', c).title = it.name;
     c._name = it.name;
     c._split = 0.5;
+    c._z = 1; c._tx = 0; c._ty = 0;  // zoom: factor, shift (fractions of the frame), the same in the panes
     c._panes = [makePane(c, it, st.sid, pair ? ['A', st.modelA] : null)];
     if (pair) c._panes.push(makePane(c, itB, st.sidB, ['B', st.modelB], it));
     c._panes.forEach(p => $('.panes', c).appendChild(p));
@@ -285,8 +286,9 @@
     p.className = 'pane';
     p._card = c;
     p.innerHTML = (title ? '<div class="mname"><i></i><span></span></div>' : '') +
-      `<div class="frame"><img draggable="false"><canvas></canvas>
-        <div class="split hidden"></div><span class="lbl l hidden" style="left:6px">image</span><span class="lbl r hidden" style="right:6px">prediction</span></div>` +
+      `<div class="frame"><div class="zoom"><img draggable="false"><canvas></canvas></div>
+        <div class="split hidden"></div><span class="lbl l hidden" style="left:6px">image</span><span class="lbl r hidden" style="right:6px">prediction</span>
+        <span class="lbl z hidden" title="Double-click: the whole image again"></span></div>` +
       `<div class="cap muted stats">${!it ? 'no prediction' : it.tracks != null
         ? `${it.tracks} track${it.tracks === 1 ? '' : 's'} <a href="#" class="tk-open" title="Open in Processing › Tracking: date by date, table, CSV">open</a>`
         : (it.coverage * 100).toFixed(1) + '% of the image'}</div>` +
@@ -311,24 +313,70 @@
       m.src = `${base}/${p._tracks ? 'tracks' : 'masks'}/${enc(it.name)}`;
       if (p._tracks) $('.tk-open', p).addEventListener('click', e => { e.preventDefault(); showTab('process'); bus.emit('tk-open', it.source); });
     }
-    // Stacked: the before / after slider, the same in the panes of a card
+    // Stacked: the before / after slider, the same in the panes of a card.
+    // Zoom (Shift + wheel, at the cursor) and its shift (drag), the same in the panes too.
     const frame = $('.frame', p);
-    let drag = false;
+    let drag = null;
     const setSplit = e => {
       const r = frame.getBoundingClientRect();
       c._split = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
       c._panes.forEach(placeSplit);
     };
+    frame.addEventListener('wheel', e => {
+      if (!e.shiftKey || e.ctrlKey) return;
+      e.preventDefault();
+      const r = frame.getBoundingClientRect();
+      zoomAt(c, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, Math.exp(-(e.deltaY || e.deltaX) * 0.002));
+    }, { passive: false });
     frame.addEventListener('pointerdown', e => {
-      if (st.mode !== 'column' || st.show === 'image') return;
-      drag = true; frame.setPointerCapture(e.pointerId); setSplit(e);
+      if (e.button !== 0) return;
+      const r = frame.getBoundingClientRect();
+      const split = st.mode === 'column' && st.show !== 'image';
+      const onSplit = split && Math.abs(e.clientX - r.left - c._split * r.width) < 14;
+      if (c._z > 1 && !onSplit) drag = { x: e.clientX, y: e.clientY, tx: c._tx, ty: c._ty, w: r.width, h: r.height };
+      else if (split) { drag = { split: true }; setSplit(e); }
+      else return;
+      frame.setPointerCapture(e.pointerId);
+      if (!drag.split) frame.classList.add('panning');
     });
-    frame.addEventListener('pointermove', e => { if (drag) setSplit(e); });
-    frame.addEventListener('pointerup', () => (drag = false));
+    frame.addEventListener('pointermove', e => {
+      if (!drag) return;
+      if (drag.split) return setSplit(e);
+      c._tx = drag.tx + (e.clientX - drag.x) / drag.w;
+      c._ty = drag.ty + (e.clientY - drag.y) / drag.h;
+      applyZoom(c);
+    });
+    const end = () => { drag = null; frame.classList.remove('panning'); };
+    frame.addEventListener('pointerup', end);
+    frame.addEventListener('pointercancel', end);
     frame.addEventListener('dblclick', () => {
+      if (c._z > 1) { c._z = 1; applyZoom(c); return; }  // zoomed: the whole image again
       if (st.mode === 'mosaic') { setMode('column'); requestAnimationFrame(() => c.scrollIntoView({ block: 'center' })); }
     });
     return p;
+  }
+
+  // zoom by f at (u, v) (fractions of the frame): that point stays under the cursor
+  function zoomAt(c, u, v, f) {
+    const z = Math.min(40, Math.max(1, c._z * f));
+    c._tx = u - (u - c._tx) / c._z * z;
+    c._ty = v - (v - c._ty) / c._z * z;
+    c._z = z;
+    applyZoom(c);
+  }
+  function applyZoom(c) {
+    if (c._z <= 1.001) { c._z = 1; c._tx = c._ty = 0; }
+    c._tx = Math.min(0, Math.max(1 - c._z, c._tx));  // the image always fills the frame
+    c._ty = Math.min(0, Math.max(1 - c._z, c._ty));
+    for (const p of c._panes) {
+      const fr = $('.frame', p), on = c._z > 1;
+      $('.zoom', p).style.transform = on ? `translate(${c._tx * 100}%, ${c._ty * 100}%) scale(${c._z})` : '';
+      fr.classList.toggle('zoomed', on);
+      fr.classList.toggle('px', c._z >= 4);  // the pixels, sharp
+      $('.lbl.z', p).classList.toggle('hidden', !on);
+      $('.lbl.z', p).textContent = `×${c._z.toFixed(c._z < 10 ? 1 : 0)}`;
+      placeSplit(p);
+    }
   }
 
   // p: a pane
@@ -363,9 +411,11 @@
     $('.lbl.l', p).classList.toggle('hidden', !split);
     $('.lbl.r', p).classList.toggle('hidden', !split);
     if (split) {
-      const q = p._card._split * 100;
+      const c = p._card, q = c._split * 100;
       $('.split', p).style.left = `calc(${q}% - 1px)`;
-      cv.style.clipPath = `inset(0 0 0 ${q}%)`;
+      // the canvas is zoomed: the split in its own coordinates
+      const local = Math.min(1, Math.max(0, (c._split - c._tx) / c._z));
+      cv.style.clipPath = `inset(0 0 0 ${local * 100}%)`;
     } else {
       cv.style.clipPath = 'none';
     }
