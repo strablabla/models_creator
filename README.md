@@ -547,11 +547,13 @@ TorchScript) and for nnU-Net checkpoints, and `keras.models.load_model` in safe 
 
 ## Computation
 
-On Windows, the PyTorch that gets installed is the CPU version. On a CPU, keep a small
-network (8 or 16 base filters). Measured on a Xeon W-2223, per image and per epoch: 0.3 s
-with 8 filters, 0.6 s with 16, 1.5 s with 32, so about 1 minute per epoch for 100 images
-with 16 filters. To use a recent NVIDIA card, install the CUDA version of PyTorch: the
-application then uses it automatically. On Linux, the default PyTorch is the CUDA version.
+The PyTorch that gets installed is the CUDA version, on Windows too (from the PyTorch
+index, CUDA 13.2, set in `pyproject.toml`) and on Linux. With an NVIDIA card whose driver
+supports CUDA 13.2 or newer (`nvidia-smi` shows it), the application uses the GPU
+automatically, unless Settings > device is "CPU only"; otherwise it computes on the CPU.
+Info shows which device is used. On a CPU, keep a small network (8 or 16 base filters).
+Measured on a Xeon W-2223, per image and per epoch: 0.3 s with 8 filters, 0.6 s with 16,
+1.5 s with 32, so about 1 minute per epoch for 100 images with 16 filters.
 
 nnU-Net trains in its own process, with a few data augmentation processes beside it;
 Stop and Quit end them all. On a CPU, a 3D network is slow: with the small synthetic volumes

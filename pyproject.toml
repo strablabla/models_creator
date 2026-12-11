@@ -10,6 +10,7 @@ dependencies = [
     "pillow>=10.0",
     "numpy>=1.26",
     "torch>=2.3",
+    "torchvision",
     "tensorflow>=2.21.0",
     "nnunetv2>=2.8.1",
     "tifffile>=2026.3.3",
@@ -18,3 +19,17 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+# On Windows, PyPI only has CPU builds of PyTorch: take the CUDA build from the
+# PyTorch index instead. It also runs on machines without an NVIDIA GPU (the
+# app then falls back to the CPU, see training.pick_device). Linux PyPI wheels
+# already include CUDA; macOS has no CUDA. cu132 needs an NVIDIA driver that
+# supports CUDA 13.2 or newer (nvidia-smi shows it).
+[tool.uv.sources]
+torch = [{ index = "pytorch-cuda", marker = "sys_platform == 'win32'" }]
+torchvision = [{ index = "pytorch-cuda", marker = "sys_platform == 'win32'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cuda"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
