@@ -168,6 +168,14 @@ does better on such round cells.
 without it the images are those of before). In the confluent ones the recoloring by position
 finds no free class for about 3 % of the cells (they stay merged with a neighbor in the
 target).
+`data_examples/celegans_overlap_200imgs_training/` gives worms that cross each other
+(`make_celegans_overlap.py`, 200 images, seed 2027). It has 4 overlapping classes: Worm A,
+Worm B and Worm C, interchangeable (group 1-3), and Egg. The images hold 985 worms, 582 of
+them lying across another one. Each worm keeps its whole body in its class, the part under
+the other worm included. The worms are translucent: where two of them cross, the image
+shows both. `data_examples/celegans_overlap_test_12imgs/` holds 12 other images to test
+(`make_celegans_overlap.py 12 data_examples/celegans_overlap_test_12imgs 1212`, 54 worms,
+32 lying across another one).
 
 *Images of N channels*: a TIFF of 2, 4, 9… channels (not RGB) keeps its channels, and the
 U-Net trained on it takes N channels in. Every axis besides Y and X counts as channels: the
