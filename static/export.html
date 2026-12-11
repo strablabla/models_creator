@@ -1,0 +1,453 @@
+<!doctype html>
+<!-- An inference exported from models_creator (Inference › Export HTML): one
+     self-contained file, the images inside (data URIs, so that the masks can be
+     colored in a canvas when the file is opened from the disk). Tabs: Models
+     (the model or models used: training, settings, scores, curves) and Results
+     (as in Inference: mosaic or stacked, overlay / mask / image / objects, zoom). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inference</title>
+<style>
+:root {
+  --bg: #14161b; --panel: #1d2027; --panel2: #252933; --line: #333846;
+  --text: #e6e8ee; --muted: #8b91a1; --accent: #4c8dff; --train: #ffb020; --val: #4c8dff;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f3f4f7; --panel: #ffffff; --panel2: #eceef3; --line: #d6d9e1;
+  --text: #1c2029; --muted: #687082; --accent: #2f6fe4; --train: #d98300; --val: #2f6fe4;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 24px; padding: 0 16px; height: 48px; background: var(--panel);
+  border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
+.brand { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand span { color: var(--muted); font-weight: 400; }
+nav { display: flex; gap: 4px; height: 100%; }
+nav button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); padding: 0 14px;
+  font-size: 14px; cursor: pointer; border-radius: 0; }
+nav button.active { color: var(--text); border-bottom-color: var(--accent); }
+main { padding: 16px; }
+button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px;
+  font: inherit; cursor: pointer; }
+button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+input, select { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.muted { color: var(--muted); } .small { font-size: 12px; } .hidden { display: none !important; } .spacer { flex: 1; }
+h2 { font-size: 16px; margin: 0 0 10px; } h3 { font-size: 13px; margin: 14px 0 6px; color: var(--muted); font-weight: 600; }
+
+/* models */
+.models { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+.mcard, .settings { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+.settings { margin-bottom: 16px; }
+.mcard h2 { overflow-wrap: anywhere; }
+.mcard h2 i { font-style: normal; color: var(--accent); margin-right: 6px; }
+table.kv { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.kv td { padding: 3px 8px 3px 0; vertical-align: top; border-bottom: 1px solid var(--line); }
+table.kv td:first-child { color: var(--muted); width: 42%; }
+table.cls { border-collapse: collapse; font-size: 13px; }
+table.cls td, table.cls th { padding: 3px 10px 3px 0; text-align: left; }
+table.cls th { color: var(--muted); font-weight: 600; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.chart { background: var(--panel2); border-radius: 6px; padding: 6px 8px; }
+.chart svg { width: 100%; height: 140px; display: block; }
+.legend { font-size: 11px; color: var(--muted); display: flex; gap: 10px; align-items: center; }
+.legend b { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: 2px; }
+
+/* results */
+.view-bar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 10px 0; position: sticky; top: 48px;
+  background: var(--bg); z-index: 5; }
+.view-bar label { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+.seg { display: flex; } .seg button { border-radius: 0; } .seg button:first-child { border-radius: 6px 0 0 6px; }
+.seg button:last-child { border-radius: 0 6px 6px 0; }
+.mosaic { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--size, 260px), 1fr)); gap: 10px; }
+.mosaic.pairs { grid-template-columns: repeat(auto-fill, minmax(calc(2 * var(--size, 260px) + 6px), 1fr)); }
+.column { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.column .res { width: min(100%, var(--size, 600px)); }
+.column.pairs .res { width: min(100%, calc(2 * var(--size, 600px) + 6px)); }
+.res { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.res .panes { display: grid; grid-template-columns: 1fr; gap: 6px; }
+.res.pair .panes { grid-template-columns: 1fr 1fr; }
+.res .pane { min-width: 0; }
+.res .mname { font-size: 12px; padding: 5px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.res .mname i { font-style: normal; color: var(--muted); font-weight: 400; margin-right: 4px; }
+.res .frame { position: relative; line-height: 0; background: #000; user-select: none; overflow: hidden; }
+.res .frame .zoom { position: relative; transform-origin: 0 0; }
+.res .frame img { width: 100%; display: block; }
+.res .frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.res .frame.zoomed { cursor: grab; touch-action: none; }
+.res .frame.panning { cursor: grabbing; }
+.res .frame.px img, .res .frame.px canvas { image-rendering: pixelated; }
+.res .frame .split { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 0 1px #0008; cursor: ew-resize; }
+.res .frame .split::after { content: "⇔"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  background: #fff; color: #000; border-radius: 50%; width: 26px; height: 26px; line-height: 26px; text-align: center; font-size: 14px; }
+.res .frame .lbl { position: absolute; top: 6px; font-size: 11px; line-height: 1; padding: 3px 6px; background: #000a; color: #fff; border-radius: 4px; }
+.res .frame .lbl.z { top: auto; bottom: 6px; left: 6px; }
+.res .cap { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 5px 8px; }
+.res .cap .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cls-shares { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--muted); }
+.cls-shares i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 3px; vertical-align: -1px; }
+@media (max-width: 600px) { .models { grid-template-columns: 1fr; } .res.pair .panes { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand" id="title"></div>
+  <nav><button data-tab="results" class="active">Results</button><button data-tab="models">Models</button></nav>
+  <span class="spacer"></span>
+  <button id="theme" title="Light / dark">◐</button>
+</header>
+<main>
+  <section id="tab-models" class="hidden">
+    <div class="settings" id="settings"></div>
+    <div class="models" id="models"></div>
+  </section>
+  <section id="tab-results">
+    <div class="view-bar">
+      <div class="seg" id="mode"><button data-mode="mosaic" class="active">Mosaic</button><button data-mode="column">Stacked</button></div>
+      <label>Size <input type="range" id="size" min="100" max="1000" value="260"><span id="size-v"></span></label>
+      <label>Opacity <input type="range" id="opacity" min="0" max="100" value="50"></label>
+      <input type="color" id="color" value="#00e0ff" title="Mask color (a model of one class)">
+      <div class="seg" id="show">
+        <button data-show="overlay" class="active">Overlay</button><button data-show="mask">Mask</button>
+        <button data-show="image">Image</button><button data-show="objects" class="hidden" title="The objects separated, each in its color">Objects</button>
+      </div>
+      <span class="muted small" title="Shift + wheel on an image: zoom at the cursor (the same in both models when comparing); drag: move; double-click: the whole image again">Zoom: Shift + wheel</span>
+      <span class="spacer"></span>
+      <input id="filter" placeholder="Filter by name" size="14">
+      <span id="count" class="muted"></span>
+    </div>
+    <div id="results" class="mosaic"></div>
+  </section>
+</main>
+<script id="data" type="application/json">__EXPORT_DATA__</script>
+<script>
+(() => {
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = t => String(t ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  const safeColor = c => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#ffffff');
+  const hexToRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const pct = v => (v == null || isNaN(v) ? '—' : (v * 100).toFixed(1) + ' %');
+  const num = (v, d = 3) => (v == null || isNaN(v) ? '—' : (+v).toFixed(d));
+  const dur = s => { s = Math.round(s || 0); const h = s / 3600 | 0, m = s % 3600 / 60 | 0; return h ? `${h} h ${String(m).padStart(2, '0')} min` : m ? `${m} min ${String(s % 60).padStart(2, '0')} s` : `${s} s`; };
+  const pair = D.models.length > 1;
+  document.title = D.title;
+  $('#title').innerHTML = `${esc(D.title)} <span>· ${esc(D.date.replace('T', ' '))} · ${D.images.length} image${D.images.length === 1 ? '' : 's'}</span>`;
+
+  // ---------- theme, tabs ----------
+  const setTheme = t => { document.documentElement.dataset.theme = t; try { localStorage.setItem('mc-export-theme', t); } catch (e) {} };
+  let theme = 'dark';
+  try { theme = localStorage.getItem('mc-export-theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) {}
+  setTheme(theme);
+  $('#theme').addEventListener('click', () => { setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'); renderModels(); });
+  $$('nav button').forEach(b => b.addEventListener('click', () => {
+    $$('nav button').forEach(x => x.classList.toggle('active', x === b));
+    $('#tab-models').classList.toggle('hidden', b.dataset.tab !== 'models');
+    $('#tab-results').classList.toggle('hidden', b.dataset.tab !== 'results');
+  }));
+
+  // ---------- models ----------
+  const kv = rows => `<table class="kv">${rows.filter(r => r && r[1] != null && r[1] !== '').map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')}</table>`;
+  function settings() {
+    const s = D.settings, rows = [
+      ['Exported', esc(D.date.replace('T', ' '))],
+      ['Images', String(D.images.length)],
+      ['Model' + (pair ? 's' : ''), D.models.map(m => `${pair ? `<b>${m.key}</b> ` : ''}${esc(m.name)}`).join('<br>')],
+      ['Threshold', s.thresholds ? s.thresholds.map((t, k) => `${esc(s.classes?.[k] || `class ${k + 1}`)} ${num(t, 2)}`).join(' · ') : num(s.threshold, 2)],
+    ];
+    if (s.objects) rows.push(['Objects', esc(s.objects.text || '')],
+      ['Separation', D.models.map(m => `${pair ? `<b>${m.key}</b> ` : ''}${esc(s.objects.methods?.[m.key] || '—')}`).join(' · ') + ` · min. size ${esc(s.objects.min_size)} px`]);
+    $('#settings').innerHTML = `<h2>Inference</h2>${kv(rows)}`;
+  }
+
+  // a chart of a metric, training and validation, epoch by epoch, the best epoch dotted
+  function chart(title, hist, key, best, fmt) {
+    const ser = ['train', 'val'].map(s => hist.map(h => [h.epoch, h[s] ? h[s][key] : null]).filter(p => p[1] != null && isFinite(p[1])));
+    if (!ser.some(s => s.length)) return '';
+    const all = ser.flat(), W = 300, H = 140, L = 38, R = 8, T = 8, B = 20;
+    const x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0]), x0 + 1);
+    let y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
+    if (y1 - y0 < 1e-9) { y0 -= 0.5; y1 += 0.5; }
+    const X = e => L + (e - x0) / (x1 - x0) * (W - L - R), Y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+    const cs = getComputedStyle(document.documentElement), col = [cs.getPropertyValue('--train'), cs.getPropertyValue('--val')];
+    const line = (s, c) => s.length ? `<polyline fill="none" stroke="${c}" stroke-width="1.6" points="${s.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ')}"/>` : '';
+    const ticks = [y0, (y0 + y1) / 2, y1].map(v => `<text x="${L - 4}" y="${Y(v) + 3}" text-anchor="end">${fmt(v)}</text><line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/>`).join('');
+    const mark = best != null ? `<line x1="${X(best)}" x2="${X(best)}" y1="${T}" y2="${H - B}" stroke="currentColor" stroke-dasharray="3 3" opacity=".6"/>` : '';
+    return `<div class="chart"><div class="small">${esc(title)}</div>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="color:var(--muted);font-size:10px" fill="currentColor">${ticks}${mark}
+        ${line(ser[0], col[0])}${line(ser[1], col[1])}
+        <text x="${L}" y="${H - 5}">${x0}</text><text x="${W - R}" y="${H - 5}" text-anchor="end">epoch ${x1}</text></svg></div>`;
+  }
+
+  function renderModels() {
+    settings();
+    $('#models').innerHTML = D.models.map(m => {
+      const s = m.summary || {}, c = s.config || {}, tc = s.train_config || {}, b = s.best, v = b && b.val;
+      const hist = (m.history && m.history.history) || [];
+      const cls = c.classes || tc.classes || [];
+      const im = s.images;
+      const train = kv([
+        ['Framework', esc({ pytorch: 'PyTorch', tensorflow: 'TensorFlow / Keras', nnunet: 'nnU-Net' }[s.framework] || s.framework)],
+        ['Trained on', s.dataset ? `dataset "${esc(s.dataset)}"` + (im && im.train != null ? ` · ${im.train + im.val} images (${im.train} train, ${im.val} validation)` : '') : null],
+        ['Date', s.date ? esc(s.date.replace('T', ' ')) : null],
+        ['Training time', s.total_seconds ? dur(s.total_seconds) + (b && b.elapsed != null ? ` (best model after ${dur(b.elapsed)})` : '') : null],
+        ['Epochs', tc.epochs != null ? `${hist.length || tc.epochs} run${b ? `, best ${b.epoch}` : ''}` : (b ? `best ${b.epoch}` : null)],
+        ['Batch size · learning rate', tc.batch_size != null ? `${tc.batch_size} · ${tc.lr}` : null],
+        ['Augmentation', tc.augment != null ? (tc.augment ? 'yes' : 'no') : null],
+        ['Validation share', tc.val_split != null ? pct(tc.val_split) : null],
+        ['Started from', s.init_model ? esc(s.init_model) : null],
+        ['Architecture', c.base ? `U-Net, ${c.base} base filters, depth ${c.depth}` : (c.configuration ? esc(c.configuration) : null)],
+        ['Channels in', c.in_channels ? String(c.in_channels) : null],
+        ['Task', c.task === 'tracking' ? `tracking, ${c.frames} dates` : null],
+        ['Model file', s.file ? `${esc(s.file)}${s.size_mb != null ? ` · ${s.size_mb} MB` : ''}` : null],
+      ]);
+      const scores = v ? kv([
+        ['Loss', num(v.loss)],
+        [v.class_iou ? 'Mean IoU' : 'IoU', pct(v.iou)],
+        ['Precision · recall', v.precision != null ? `${pct(v.precision)} · ${pct(v.recall)}` : null],
+        ['Objects found', v.objects_f1 != null ? `${v.objects_found} / ${v.objects} · F1 ${pct(v.objects_f1)} · IoU ${pct(v.objects_iou)}` : null],
+        ['Accuracy', v.accuracy != null ? pct(v.accuracy) : null],
+        ['Move error', v.disp_err != null ? `${v.disp_err.toFixed(2)} px` : null],
+        ['EMA pseudo Dice', v.ema_dice != null ? pct(v.ema_dice) : null],
+        ['Validation Dice', s.validation && s.validation.dice != null ? pct(s.validation.dice) : null],
+      ]) : '<div class="muted small">No training record in this model.</div>';
+      const groups = c.groups || tc.groups;
+      const classes = cls.length > 1 ? `<h3>Classes${c.overlap ? ' (overlapping: a sigmoid and a threshold each)' : ''}</h3>
+        <table class="cls"><tr><th>Class</th>${v && v.class_iou ? '<th>IoU (val, best epoch)</th>' : ''}</tr>
+        ${cls.map((k, i) => `<tr><td><span class="sw" style="background:${safeColor(k.color)}"></span>${esc(k.name)}</td>${v && v.class_iou ? `<td>${pct(v.class_iou[i])}</td>` : ''}</tr>`).join('')}</table>
+        ${groups ? `<div class="small muted">Interchangeable: ${groups.map(g => g.map(k => esc(cls[k - 1]?.name || k)).join(' / ')).join(' · ')}</div>` : ''}` : '';
+      const charts = hist.length ? `<h3>Curves <span class="legend"><span><b style="background:var(--train)"></b>training</span><span><b style="background:var(--val)"></b>validation</span><span>┆ best epoch</span></span></h3>
+        <div class="charts">${chart('Loss', hist, 'loss', b && b.epoch, x => x.toFixed(2))}
+        ${chart(v && v.class_iou ? 'Mean IoU' : 'IoU', hist, 'iou', b && b.epoch, x => (x * 100).toFixed(0) + '%')}
+        ${chart('Recall', hist, 'recall', b && b.epoch, x => (x * 100).toFixed(0) + '%')}
+        ${chart('Objects F1', hist, 'objects_f1', b && b.epoch, x => (x * 100).toFixed(0) + '%')}
+        ${chart('EMA pseudo Dice', hist, 'ema_dice', b && b.epoch, x => (x * 100).toFixed(0) + '%')}</div>` : '';
+      return `<div class="mcard"><h2>${pair ? `<i>${m.key}</i>` : ''}${esc(m.name)}</h2>
+        <h3>Training</h3>${train}<h3>Validation scores${b ? ` at the best epoch (${b.epoch}, the weights kept)` : ''}</h3>${scores}${classes}${charts}</div>`;
+    }).join('');
+  }
+  renderModels();
+
+  // ---------- results ----------
+  const st = { mode: 'mosaic', show: 'overlay', color: [0, 224, 255], colSize: 800, mosSize: 260 };
+  const resEl = $('#results');
+  const hasObjects = D.images.some(im => im.panes.some(p => p && p.inst));
+  $('[data-show=objects]').classList.toggle('hidden', !hasObjects);
+
+  function colorize(maskImg, canvas, opaque, classes, overlap) {
+    canvas.width = maskImg.naturalWidth; canvas.height = maskImg.naturalHeight;
+    const x = canvas.getContext('2d');
+    x.drawImage(maskImg, 0, 0);
+    const id = x.getImageData(0, 0, canvas.width, canvas.height), d = id.data;
+    const [r, g, b] = st.color;
+    let cols = classes ? [[0, 0, 0], ...classes.map(c => hexToRgb(safeColor(c.color)))] : null;
+    if (classes && overlap) {
+      const rgb = cols.slice(1);
+      cols = Array.from({ length: 256 }, (_, v) => {
+        const on = rgb.filter((_, k) => v & (1 << k));
+        return on.length ? [0, 1, 2].map(j => Math.round(on.reduce((a, c) => a + c[j], 0) / on.length)) : [0, 0, 0];
+      });
+    }
+    for (let i = 0; i < d.length; i += 4) {
+      if (cols) {
+        const v = d[i] === 255 && !overlap ? 1 : d[i], c = cols[v] || [255, 255, 255];
+        d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = opaque || v ? 255 : 0;
+        continue;
+      }
+      const on = d[i] > 127;
+      if (opaque) { d[i] = d[i + 1] = d[i + 2] = on ? 255 : 0; d[i + 3] = 255; }
+      else { d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = on ? 255 : 0; }
+    }
+    x.putImageData(id, 0, 0);
+  }
+
+  function makeCard(im) {
+    const c = document.createElement('div');
+    c.className = 'res' + (pair ? ' pair' : '');
+    c.innerHTML = `<div class="panes"></div><div class="cap"><span class="nm"></span><span class="muted">${im.width}×${im.height}</span></div>`;
+    $('.nm', c).textContent = im.name; $('.nm', c).title = im.name;
+    c._name = im.name.toLowerCase();
+    c._split = 0.5; c._z = 1; c._tx = 0; c._ty = 0;
+    c._panes = D.models.map((m, k) => makePane(c, im, im.panes[k], pair ? m : null));
+    c._panes.forEach(p => $('.panes', c).appendChild(p));
+    return c;
+  }
+
+  function makePane(c, im, it, model) {
+    const p = document.createElement('div');
+    p.className = 'pane';
+    p._card = c;
+    p.innerHTML = (model ? '<div class="mname"><i></i><span></span></div>' : '') +
+      `<div class="frame"><div class="zoom"><img draggable="false" alt=""><canvas></canvas></div>
+        <div class="split hidden"></div><span class="lbl l hidden" style="left:6px">image</span><span class="lbl r hidden" style="right:6px">prediction</span>
+        <span class="lbl z hidden" title="Double-click: the whole image again"></span></div>` +
+      `<div class="cap muted">${!it ? 'no prediction' : it.tracks != null ? `${it.tracks} track${it.tracks === 1 ? '' : 's'}` : (it.coverage * 100).toFixed(1) + '% of the image'}</div>` +
+      (it && it.objects ? `<div class="cap muted">${esc(it.objects)}</div>` : '') +
+      (it && it.classes ? `<div class="cap cls-shares">${it.classes.map((k, i) =>
+        `<span title="${esc(k.name)}"><i style="background:${safeColor(k.color)}"></i>${((it.class_shares?.[i] || 0) * 100).toFixed(1)}%</span>`).join('')}</div>` : '');
+    if (model) { $('.mname i', p).textContent = model.key; $('.mname span', p).textContent = model.name; $('.mname', p).title = model.name; }
+    $('img', p).src = im.img;
+    if (it) {
+      p._tracks = it.tracks != null; p._classes = it.classes || null; p._overlap = !!it.overlap;
+      const m = new Image();
+      m.onload = () => { p._mask = m; paint(p); };
+      m.src = it.mask;
+      if (it.inst) { const o = new Image(); o.onload = () => { p._inst = o; paint(p); }; o.src = it.inst; }
+    }
+    const frame = $('.frame', p);
+    let drag = null;
+    const setSplit = e => {
+      const r = frame.getBoundingClientRect();
+      c._split = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      c._panes.forEach(placeSplit);
+    };
+    frame.addEventListener('wheel', e => {
+      if (!e.shiftKey || e.ctrlKey) return;
+      e.preventDefault();
+      const r = frame.getBoundingClientRect();
+      zoomAt(c, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, Math.exp(-(e.deltaY || e.deltaX) * 0.002));
+    }, { passive: false });
+    frame.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      const r = frame.getBoundingClientRect();
+      const split = st.mode === 'column' && st.show !== 'image';
+      const onSplit = split && Math.abs(e.clientX - r.left - c._split * r.width) < 14;
+      if (c._z > 1 && !onSplit) drag = { x: e.clientX, y: e.clientY, tx: c._tx, ty: c._ty, w: r.width, h: r.height };
+      else if (split) { drag = { split: true }; setSplit(e); }
+      else return;
+      frame.setPointerCapture(e.pointerId);
+      if (!drag.split) frame.classList.add('panning');
+    });
+    frame.addEventListener('pointermove', e => {
+      if (!drag) return;
+      if (drag.split) return setSplit(e);
+      c._tx = drag.tx + (e.clientX - drag.x) / drag.w;
+      c._ty = drag.ty + (e.clientY - drag.y) / drag.h;
+      applyZoom(c);
+    });
+    const end = () => { drag = null; frame.classList.remove('panning'); };
+    frame.addEventListener('pointerup', end);
+    frame.addEventListener('pointercancel', end);
+    frame.addEventListener('dblclick', () => {
+      if (c._z > 1) { c._z = 1; applyZoom(c); return; }
+      if (st.mode === 'mosaic') { setMode('column'); requestAnimationFrame(() => c.scrollIntoView({ block: 'center' })); }
+    });
+    return p;
+  }
+
+  function zoomAt(c, u, v, f) {
+    const z = Math.min(40, Math.max(1, c._z * f));
+    c._tx = u - (u - c._tx) / c._z * z;
+    c._ty = v - (v - c._ty) / c._z * z;
+    c._z = z;
+    applyZoom(c);
+  }
+  function applyZoom(c) {
+    if (c._z <= 1.001) { c._z = 1; c._tx = c._ty = 0; }
+    c._tx = Math.min(0, Math.max(1 - c._z, c._tx));
+    c._ty = Math.min(0, Math.max(1 - c._z, c._ty));
+    for (const p of c._panes) {
+      const fr = $('.frame', p), on = c._z > 1;
+      $('.zoom', p).style.transform = on ? `translate(${c._tx * 100}%, ${c._ty * 100}%) scale(${c._z})` : '';
+      fr.classList.toggle('zoomed', on);
+      fr.classList.toggle('px', c._z >= 4);
+      $('.lbl.z', p).classList.toggle('hidden', !on);
+      $('.lbl.z', p).textContent = `×${c._z.toFixed(c._z < 10 ? 1 : 0)}`;
+      placeSplit(p);
+    }
+  }
+
+  function paint(p) {
+    if (!p._mask) return;
+    const cv = $('canvas', p);
+    if (st.show === 'objects' && p._inst) {
+      cv.width = p._inst.naturalWidth; cv.height = p._inst.naturalHeight;
+      const x = cv.getContext('2d');
+      x.clearRect(0, 0, cv.width, cv.height);
+      x.drawImage(p._inst, 0, 0);
+      cv.style.opacity = $('#opacity').value / 100;
+      cv.style.display = 'block';
+      return placeSplit(p);
+    }
+    if (p._tracks) {
+      cv.width = p._mask.naturalWidth; cv.height = p._mask.naturalHeight;
+      const x = cv.getContext('2d');
+      if (st.show === 'mask') { x.fillStyle = '#000'; x.fillRect(0, 0, cv.width, cv.height); } else x.clearRect(0, 0, cv.width, cv.height);
+      x.drawImage(p._mask, 0, 0);
+    } else colorize(p._mask, cv, st.show === 'mask', p._classes, p._overlap);
+    cv.style.opacity = st.show === 'mask' || p._tracks ? 1 : $('#opacity').value / 100;
+    cv.style.display = st.show === 'image' ? 'none' : 'block';
+    placeSplit(p);
+  }
+
+  function placeSplit(p) {
+    const split = st.mode === 'column' && st.show !== 'image';
+    const cv = $('canvas', p);
+    $('.split', p).classList.toggle('hidden', !split);
+    $('.lbl.l', p).classList.toggle('hidden', !split);
+    $('.lbl.r', p).classList.toggle('hidden', !split);
+    if (split) {
+      const c = p._card, q = c._split * 100;
+      $('.split', p).style.left = `calc(${q}% - 1px)`;
+      const local = Math.min(1, Math.max(0, (c._split - c._tx) / c._z));
+      cv.style.clipPath = `inset(0 0 0 ${local * 100}%)`;
+    } else cv.style.clipPath = 'none';
+  }
+
+  const panes = () => $$('.pane', resEl);
+  function setMode(mode) {
+    st.mode = mode;
+    $$('#mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+    resEl.className = mode + (pair ? ' pairs' : '');
+    const sz = $('#size');
+    if (mode === 'column') { sz.min = 300; sz.max = 2400; sz.value = st.colSize; }
+    else { sz.min = 100; sz.max = 1000; sz.value = st.mosSize; }
+    applySize();
+    panes().forEach(placeSplit);
+  }
+  function applySize() {
+    const v = +$('#size').value;
+    if (st.mode === 'column') st.colSize = v; else st.mosSize = v;
+    resEl.style.setProperty('--size', v + 'px');
+    $('#size-v').textContent = v + ' px';
+  }
+  function setShow(v) {
+    st.show = v;
+    $$('#show button').forEach(x => x.classList.toggle('active', x.dataset.show === v));
+    panes().forEach(paint);
+  }
+  $$('#mode button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  $$('#show button').forEach(b => b.addEventListener('click', () => setShow(b.dataset.show)));
+  $('#size').addEventListener('input', applySize);
+  $('#opacity').addEventListener('input', () => {
+    if (st.show === 'mask') return;
+    panes().forEach(p => { if (!p._tracks || st.show === 'objects') $('canvas', p).style.opacity = $('#opacity').value / 100; });
+  });
+  $('#color').addEventListener('input', e => { st.color = hexToRgb(e.target.value); panes().forEach(paint); });
+  resEl.addEventListener('wheel', e => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    const sz = $('#size');
+    sz.value = Math.round(+sz.value * Math.exp(-e.deltaY * 0.001));
+    applySize();
+  }, { passive: false });
+  function filter() {
+    const q = $('#filter').value.trim().toLowerCase();
+    let n = 0;
+    for (const c of $$('.res', resEl)) { const on = !q || c._name.includes(q); c.classList.toggle('hidden', !on); n += on; }
+    $('#count').textContent = q ? `${n} / ${D.images.length} image(s)` : `${D.images.length} image(s)`;
+  }
+  $('#filter').addEventListener('input', filter);
+
+  for (const im of D.images) resEl.appendChild(makeCard(im));
+  setMode('mosaic');
+  if (hasObjects && D.settings.objects && D.settings.objects.shown) setShow('objects');
+  filter();
+})();
+</script>
+</body>
+</html>

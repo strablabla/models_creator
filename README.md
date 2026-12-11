@@ -362,6 +362,22 @@ method, channels for a model with interchangeable classes and shapes otherwise, 
 **Separate** is pressed, which applies the chosen method to both. The zip and → Dataset take
 the first model's results.
 
+*Exporting an inference*: **Export (HTML)** saves a single HTML file that opens in a browser
+without the app, so it can be sent to someone else. The images are inside it.
+- Its **Results** tab shows the images as Inference does: mosaic or stacked with the
+  before/after slider, overlay, mask, image or objects, size, opacity, zoom (Shift + wheel),
+  the two models side by side when comparing, and a filter by name.
+- Its **Models** tab describes the model or models used:
+  - the dataset and the images the model was trained on;
+  - the training time, the epochs and their settings;
+  - the architecture;
+  - the validation scores at the best epoch (per class too);
+  - the classes, and which of them are interchangeable;
+  - the curves of the training;
+  - the settings of the inference: thresholds, method of separation, number of objects.
+
+The file takes about 0.4 MB per image and model.
+
 A model of several classes shows each class in its color, with the share of the image of
 each one under it (the threshold does not apply: each pixel gets its likeliest class). Its
 masks hold the class numbers; → Dataset gives a dataset of one class the model's classes,

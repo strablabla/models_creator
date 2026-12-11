@@ -127,6 +127,9 @@
         st.sidB = modelB ? (await api('/api/inference/sessions', { method: 'POST' })).id : null;
         st.results = []; st.resultsB = []; st.files = [];
         st.modelA = model; st.modelB = modelB;
+        // the settings of these predictions, for the export
+        st.runSettings = { threshold: +$('#inf-threshold').value, thresholds: perClass() ? [...classThresholds()] : null,
+          classes: (overlapClasses() || []).map(c => c.name) };
         resetInstances();
         resEl.innerHTML = '';
         setMode(st.mode);
@@ -205,10 +208,12 @@
     if (!ss.length) return;
     $('#inf-inst-msg').textContent = 'Separating…';
     const msgs = [];
+    st.instInfo = { methods: {}, min_size: +$('#inf-inst-min').value || 0, text: '' };
     try {
       for (const [sid, res, model, k] of ss) {
         // at once: each model with its method (channels with interchangeable classes, else shapes)
         const method = auto ? (hasGroups(res) ? 'channels' : 'shapes') : $('#inf-inst-method').value;
+        st.instInfo.methods['AB'[k]] = method === 'channels' ? 'Channels (connected components)' : 'Shapes (watershed + circle)';
         const r = await api(`/api/inference/sessions/${sid}/instances`, {
           method: 'POST', json: { min_size: +$('#inf-inst-min').value || 0, method },
         });
@@ -225,6 +230,7 @@
         msgs.push((ss.length > 1 || st.sidB ? `${model}: ` : '') + `${n} object(s), ${o} overlapping another one` + (ss.length > 1 ? ` (${method})` : ''));
       }
       $('#inf-inst-msg').textContent = msgs.join(' · ') + ' · instances.csv in the zip';
+      st.instInfo.text = msgs.join(' · ');
       $('[data-show=objects]').classList.remove('hidden');
       if ((auto && st.show === 'overlay') || !auto) setShow('objects');
     } catch (e) { $('#inf-inst-msg').textContent = msgs.join(' · '); toast(e.message, true); }
@@ -285,6 +291,7 @@
     const p = document.createElement('div');
     p.className = 'pane';
     p._card = c;
+    p._it = it;
     p.innerHTML = (title ? '<div class="mname"><i></i><span></span></div>' : '') +
       `<div class="frame"><div class="zoom"><img draggable="false"><canvas></canvas></div>
         <div class="split hidden"></div><span class="lbl l hidden" style="left:6px">image</span><span class="lbl r hidden" style="right:6px">prediction</span>
@@ -493,11 +500,77 @@
   });
 
   function resetInstances() {
+    st.instInfo = null;
     $('#inf-inst').classList.add('hidden');
     $('#inf-inst-msg').textContent = '';
     $('[data-show=objects]').classList.add('hidden');
     if (st.show === 'objects') setShow('overlay');
   }
+
+  // ---------- export: one HTML file ----------
+  // static/export.html with the data of this inference in it: the models (their
+  // record: training, scores, curves), the settings, and each image with the
+  // prediction (mask, objects) of each model, as data URIs (a file opened from
+  // the disk can then still color its masks in a canvas).
+  const toDataURL = async url => {
+    const b = await (await fetch(url)).blob();
+    return new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(b); });
+  };
+  async function exportHtml() {
+    const cards = $$('.res', resEl);
+    if (!st.sid || !cards.length) return toast('No results', true);
+    if (st.running) return toast('A prediction is running', true);
+    const now = new Date(), stamp = new Date(now - now.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+    const title = await askText('A single HTML file: the model' + (st.sidB ? 's' : '') + ' used (training, scores, curves) and all the results, ' +
+      'to view as in Inference (mosaic, stacked, mask, objects, zoom), without the app.',
+      `Inference ${st.modelA}${st.modelB ? ` vs ${st.modelB}` : ''}`, { title: 'Export as HTML', ok: 'Export', placeholder: 'Title' });
+    if (!title) return;
+    const prog = $('#inf-progress');
+    try {
+      const tpl = await (await fetch('/static/export.html', { cache: 'no-cache' })).text();
+      const models = [];
+      for (const [k, name] of [['A', st.modelA], ['B', st.modelB]]) {
+        if (!name) continue;
+        let history = null;
+        try { history = await api(`/api/models/${enc(name)}/history`); } catch (e) { /* no record: an uploaded model */ }
+        models.push({ key: k, name, summary: MODELS.find(m => m.name === name) || { name }, history });
+      }
+      const images = [];
+      for (const [i, c] of cards.entries()) {
+        setProgress(prog, i, cards.length, `Exporting… ${i} / ${cards.length}`);
+        const p0 = c._panes[0];
+        const it0 = p0._it || {};
+        const img = await toDataURL($('img', p0).src);
+        const panes = [];
+        for (const p of c._panes) {
+          const it = p._it;
+          if (!it || !p._mask) { panes.push(null); continue; }
+          panes.push({
+            coverage: it.coverage, classes: it.classes || null, class_shares: it.class_shares || null,
+            overlap: !!it.overlap, tracks: it.tracks ?? null,
+            objects: $('.inst-cap', p)?.textContent || '',
+            mask: await toDataURL(p._mask.src),
+            inst: p._inst ? await toDataURL(p._inst.src) : null,
+          });
+        }
+        images.push({ name: c._name, width: it0.width, height: it0.height, img, panes });
+      }
+      const data = {
+        title: title.trim(), date: stamp, models, images,
+        settings: { ...(st.runSettings || {}), objects: st.instInfo ? { ...st.instInfo, shown: st.show === 'objects' } : null },
+      };
+      // in a <script type="application/json">: no "<" in it, so it cannot end the script
+      const json = JSON.stringify(data).replace(/</g, '\\u003c');
+      const html = tpl.replace('__EXPORT_DATA__', () => json).replace('<title>Inference</title>', () => `<title>${escapeAttr(data.title)}</title>`);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+      a.download = `${data.title.replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120) || 'inference'}.html`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      setProgress(prog, 1, 1, `Exported: ${a.download} (${(html.length / 1e6).toFixed(1)} MB, ${images.length} image(s))`);
+    } catch (e) { toast(e.message, true); prog.classList.add('hidden'); }
+  }
+  $('#inf-export').addEventListener('click', exportHtml);
 
   setMode('mosaic');
 })();
