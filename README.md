@@ -176,7 +176,12 @@ them lying across another one. Each worm keeps its whole body in its class, the 
 the other worm included. The worms are translucent: where two of them cross, the image
 shows both. `data_examples/celegans_overlap_test_12imgs/` holds 12 other images to test
 (`make_celegans_overlap.py 12 data_examples/celegans_overlap_test_12imgs 1212`, 54 worms,
-32 lying across another one).
+32 lying across another one). A fourth argument zooms out: `make_celegans_overlap.py 100
+folder 2027 3` draws a field 3 times wider at 1536 px and reduces it to 512, so the worms
+are 3 times smaller (about 10 px wide) and 9 times as many per image. On such images a
+depth-5 U-Net gets twice the field of view of a worm: trained 100 epochs on 100 images, it
+finds 284 of the 456 worms of 12 test images made the same way (F1 0.49), where the same
+network trained on full-size worms gets F1 0.29 on them.
 
 *Images of N channels*: a TIFF of 2, 4, 9… channels (not RGB) keeps its channels, and the
 U-Net trained on it takes N channels in. Every axis besides Y and X counts as channels: the
