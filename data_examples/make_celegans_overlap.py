@@ -19,7 +19,13 @@ Each worm takes, at random, one of the 3 worm classes that no worm within
 GAP px has (over their whole bodies); if all 3 are taken it is not put there.
 About 60 % of the worms are put across one already there.
 
-    uv run data_examples/make_celegans_overlap.py [count] [folder] [seed]
+    uv run data_examples/make_celegans_overlap.py [count] [folder] [seed] [zoom out]
+
+zoom out k (default 1): the image of a field k times wider, as from further
+away: the scene is drawn at k x 512 px (as many worms, eggs and specks per
+area, neighbors GAP x k apart), then reduced to 512 x 512, so every worm is k
+times smaller (k = 3: adults about 107 px long, 10 px wide) and there are k^2
+times as many per image.
 
 imgs/worm_NNN.png: 512 x 512, 8-bit gray.
 masks/worm_NNN_mask.png: the class bits.
@@ -30,9 +36,12 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageFilter
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import binary_dilation, label
 
+import make_vers_celegans
 from make_vers_celegans import S, centerline, smooth_noise, speck
+
+OUT_SIZE = S  # the images written: 512 x 512, whatever the zoom out
 
 OUT = Path(__file__).resolve().parent / "celegans_overlap_200imgs_training"
 NAMES = ["Worm A", "Worm B", "Worm C", "Egg"]
@@ -92,7 +101,9 @@ def egg(rng, img, bits):
     bits[e] |= np.uint8(1 << (EGG - 1))
 
 
-def make(rng):
+def make(rng, k=1):
+    """An image and its class bits, of a field k times wider drawn at k x 512
+    then reduced to 512 (k = 1: drawn at 512)."""
     yy, xx = np.mgrid[0:S, 0:S] / S
     cx, cy = rng.uniform(0.3, 0.7, 2)
     light = 1 - 0.35 * ((xx - cx) ** 2 + (yy - cy) ** 2) + rng.normal(0, 0.05) * (xx - 0.5)
@@ -100,12 +111,12 @@ def make(rng):
     img *= 0.95 + 0.1 * smooth_noise(rng, (S, S), 64)          # the agar, uneven
     bits = np.zeros((S, S), np.uint8)
     lines, crossings = [], 0
-    for _ in range(rng.integers(3, 9)):
+    for _ in range(rng.integers(3 * k * k, 9 * k * k)):
         u, adult, pts = body(rng, lines)
         b = u < 1
         if b.sum() < 200:   # (almost) out of the image
             continue
-        near = binary_dilation(b, iterations=GAP)
+        near = binary_dilation(b, iterations=GAP * k)
         have = int(np.bitwise_or.reduce(bits[near], initial=0))
         free = [c for c in WORMS if not have & (1 << (c - 1))]
         if not free:
@@ -116,10 +127,21 @@ def make(rng):
         bits[b] |= np.uint8(1 << (c - 1))
         draw_worm(rng, img, u, adult)
         lines.append(pts)
-    for _ in range(rng.integers(0, 9)):
+    for _ in range(rng.integers(0, 9 * k * k)):
         egg(rng, img, bits)
-    for _ in range(rng.integers(3, 15)):
+    for _ in range(rng.integers(3 * k * k, 15 * k * k)):
         speck(rng, img)
+    if k > 1:  # reduced to 512: the image by area, each class where it covers half a pixel
+        img = np.asarray(Image.fromarray(img).resize((OUT_SIZE, OUT_SIZE), Image.BOX), np.float32)
+        small = np.zeros((OUT_SIZE, OUT_SIZE), np.uint8)
+        for c in range(len(NAMES)):
+            plane = Image.fromarray(((bits >> c) & 1).astype(np.float32))
+            on = np.asarray(plane.resize((OUT_SIZE, OUT_SIZE), Image.BOX)) > 0.5
+            if c + 1 in WORMS:  # the thin tip of a tail leaves stray pixels: not a worm
+                lab, n = label(on)
+                on &= (np.bincount(lab.ravel(), minlength=n + 1) >= 5)[lab]
+            small |= on.astype(np.uint8) << c
+        bits = small
     img = np.asarray(Image.fromarray(img.clip(0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.0)),
                      np.float32)
     img += rng.normal(0, 4, img.shape)
@@ -130,20 +152,25 @@ def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 200
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else OUT
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 2027
+    zoom = int(sys.argv[4]) if len(sys.argv) > 4 else 1
+    if zoom > 1:  # the scene drawn k times larger (make_vers_celegans' helpers too)
+        global S
+        S = make_vers_celegans.S = OUT_SIZE * zoom
     rng = np.random.default_rng(seed)
     (out / "imgs").mkdir(parents=True, exist_ok=True)
     (out / "masks").mkdir(parents=True, exist_ok=True)
     width = max(2, len(str(count)))
     n_worms = n_cross = 0
     for k in range(1, count + 1):
-        img, bits, nw, nc = make(rng)
+        img, bits, nw, nc = make(rng, zoom)
         Image.fromarray(img, "L").save(out / "imgs" / f"worm_{k:0{width}d}.png")
         Image.fromarray(bits, "L").save(out / "masks" / f"worm_{k:0{width}d}_mask.png")
         n_worms += nw
         n_cross += nc
     classes = [{"name": n, "color": c} for n, c in zip(NAMES, COLORS)]
     (out / "classes.json").write_text(json.dumps({"overlap": True, "classes": classes}, indent=1), encoding="utf-8")
-    print(f"{count} images in {out}: {n_worms} worms, {n_cross} lying across another one")
+    print(f"{count} images in {out}: {n_worms} worms, {n_cross} lying across another one"
+          + (f" (a field {zoom} times wider, reduced to {OUT_SIZE} px)" if zoom > 1 else ""))
 
 
 if __name__ == "__main__":
