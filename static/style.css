@@ -163,7 +163,8 @@ label { color: var(--muted); }
 .res .pane .mname i { display: inline-block; font-style: normal; color: var(--muted); font-weight: 400; margin-right: 4px; }
 .compare-row { display: flex; gap: 6px; align-items: center; margin: 6px 0; white-space: nowrap; }
 .compare-row select { flex: 1; min-width: 0; }
-.res .frame { position: relative; line-height: 0; background: #000; user-select: none; overflow: hidden; }
+.from-data { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 360px; }
+.from-data .row select { flex: 1; min-width: 0; }.res .frame { position: relative; line-height: 0; background: #000; user-select: none; overflow: hidden; }
 .res .frame .zoom { position: relative; transform-origin: 0 0; }
 .res .frame.zoomed { cursor: grab; touch-action: none; }
 .res .frame.panning { cursor: grabbing; }
