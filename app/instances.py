@@ -260,6 +260,41 @@ def match(pred: list, truth: list):
     return len(ious), len(pred) - len(ious), len(truth) - len(ious), ious
 
 
+def correct(a: list, b: np.ndarray, min_size: int = 30):
+    """The objects of a model A (overlapping objects) corrected by a model B
+    that gives one blob per object, only where no other object lies over it.
+    Each connected component of B goes to the object of A it shares most
+    pixels with, which takes it (union); the other objects of A lose its
+    pixels: an object A cut into pieces becomes one again. Two components of
+    B in one object of A both go to it. A component touching no object of A
+    is a new object. a: masks; b: (H, W) bool. Returns ([(mask, index in a,
+    None for a new object)], number of components of B, number of them that
+    joined pieces of A), the objects under min_size left out."""
+    lab, n = ndimage.label(b)
+    masks = [np.asarray(m, bool).copy() for m in a]
+    new, joined = [], 0
+    counts = np.stack([np.bincount(lab[m], minlength=n + 1) for m in masks]) if masks and n else None
+    for j, sl in enumerate(ndimage.find_objects(lab), start=1):
+        comp = lab[sl] == j
+        col = counts[:, j] if counts is not None else np.zeros(0, int)
+        if not col.size or not col.max():
+            new.append((sl, comp))
+            continue
+        win = int(np.argmax(col))
+        others = [k for k in np.flatnonzero(col) if k != win]
+        joined += bool(others)
+        for k in others:
+            masks[k][sl] &= ~comp
+        masks[win][sl] |= comp
+    out = [(m, k) for k, m in enumerate(masks) if m.sum() >= min_size]
+    for sl, comp in new:
+        if comp.sum() >= min_size:
+            m = np.zeros(b.shape, bool)
+            m[sl] = comp
+            out.append((m, None))
+    return out, n, joined
+
+
 def colors(n: int, seed: int = 7):
     rng = np.random.default_rng(seed)
     hues = (np.arange(n) * 0.618034 + rng.uniform()) % 1.0

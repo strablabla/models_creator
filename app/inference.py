@@ -357,15 +357,41 @@ def zip_session(sid: str) -> bytes:
     d = session_dir(sid)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for sub in ("imgs", "masks", "tracks", "instances"):
+        for sub in ("imgs", "masks", "tracks", "instances", "combined"):
             for p in sorted((d / sub).glob("*.png")) if (d / sub).exists() else []:
                 z.write(p, f"{sub}/{p.name}")
-        if (d / "instances.csv").exists():
-            z.write(d / "instances.csv", "instances.csv")
+        for f in ("instances.csv", "combined.csv"):
+            if (d / f).exists():
+                z.write(d / f, f)
     return buf.getvalue()
 
 
 # ---------------- separating the objects (overlapping classes) ----------------
+
+def _session_planes(d: Path):
+    """The classes of a session's masks, and its masks one after the other:
+    (mask path, its size, (N, 512, 512) bool planes, one per class)."""
+    if (d / "tracks").exists() and any((d / "tracks").iterdir()):
+        raise ValueError("The objects of a tracking model are its tracks")
+    from . import instances
+    overlap = storage.read_overlap(d)
+    classes = storage.read_classes(d)
+
+    def each():
+        for p in sorted((d / "masks").glob("*.png")):
+            m = Image.open(p)
+            small = np.asarray(m.convert("L").resize((storage.SIZE, storage.SIZE), Image.NEAREST))
+            yield p, m.size, instances.planes_of(small, len(classes), overlap)
+    return classes, each()
+
+
+def _session_groups(d: Path, classes: list) -> list:
+    from . import instances
+    try:
+        return instances.parse_groups(json.loads((d / "groups.json").read_text(encoding="utf-8")), len(classes))
+    except (OSError, ValueError):
+        return []
+
 
 def separate_session(sid: str, min_size: int = 30, method: str = "channels") -> dict:
     """The objects of every predicted mask of a session: with method
@@ -378,24 +404,14 @@ def separate_session(sid: str, min_size: int = 30, method: str = "channels") -> 
     if method not in instances.METHODS:
         raise ValueError(f"method: one of {', '.join(instances.METHODS)}")
     d = session_dir(sid)
-    if (d / "tracks").exists() and any((d / "tracks").iterdir()):
-        raise ValueError("The objects of a tracking model are its tracks")
-    overlap = storage.read_overlap(d)
-    classes = storage.read_classes(d)
-    try:
-        groups = instances.parse_groups(json.loads((d / "groups.json").read_text(encoding="utf-8")), len(classes))
-    except (OSError, ValueError):
-        groups = []
+    classes, items = _session_planes(d)
+    groups = _session_groups(d, classes)
     (d / "instances").mkdir(exist_ok=True)
     out, rows = {}, []
-    for p in sorted((d / "masks").glob("*.png")):
-        m = Image.open(p)
-        size = m.size
-        small = np.asarray(m.convert("L").resize((storage.SIZE, storage.SIZE), Image.NEAREST))
-        planes = instances.planes_of(small, len(classes), overlap)
+    for p, size, planes in items:
         objs = instances.objects(planes, groups, min_size=min_size, method=method)
         masks = [o[0] for o in objs]
-        pic = Image.fromarray(instances.picture(masks, small.shape), "RGBA")
+        pic = Image.fromarray(instances.picture(masks, planes.shape[1:]), "RGBA")
         if pic.size != size:
             pic = pic.resize(size, Image.NEAREST)
         pic.save(d / "instances" / p.name)
@@ -411,6 +427,49 @@ def separate_session(sid: str, min_size: int = 30, method: str = "channels") -> 
         out[p.stem] = {"objects": len(objs), "overlapping": n_over}
     with open(d / "instances.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, ["image", "id", "class", "area_px", "x", "y", "overlaps"])
+        w.writeheader()
+        w.writerows(rows)
+    return out
+
+
+def combine_sessions(sid_a: str, sid_b: str, min_size: int = 30, method: str = "channels") -> dict:
+    """The objects of model A (session A, separated by `method`) corrected by
+    model B (session B, the same images): a model of the parts of objects that
+    no other covers, one blob per object (instances.correct). Saved in session
+    A: combined/<item>.png shows them, each in its color, and combined.csv
+    lists them."""
+    import csv
+    from . import instances
+    if method not in instances.METHODS:
+        raise ValueError(f"method: one of {', '.join(instances.METHODS)}")
+    da, db = session_dir(sid_a), session_dir(sid_b)
+    classes, items = _session_planes(da)
+    groups = _session_groups(da, classes)
+    _, items_b = _session_planes(db)
+    fg_b = {p.stem: planes.any(axis=0) for p, _, planes in items_b}
+    (da / "combined").mkdir(exist_ok=True)
+    out, rows = {}, []
+    for p, size, planes in items:
+        objs = instances.objects(planes, groups, min_size=min_size, method=method)
+        b = fg_b.get(p.stem)
+        if b is None:
+            raise ValueError(f"{p.stem}: not predicted by model B")
+        kept, n_b, joined = instances.correct([o[0] for o in objs], b, min_size)
+        masks = [m for m, _ in kept]
+        pic = Image.fromarray(instances.picture(masks, planes.shape[1:]), "RGBA")
+        if pic.size != size:
+            pic = pic.resize(size, Image.NEAREST)
+        pic.save(da / "combined" / p.name)
+        sx, sy = size[0] / storage.SIZE, size[1] / storage.SIZE
+        for i, (mk, k) in enumerate(kept):
+            ys, xs = np.nonzero(mk)
+            rows.append({"image": p.stem, "id": i + 1, "class": "new (B)" if k is None else classes[objs[k][1]]["name"],
+                         "area_px": round(int(mk.sum()) * sx * sy), "x": round(float(xs.mean()) * sx, 1),
+                         "y": round(float(ys.mean()) * sy, 1)})
+        added = sum(1 for _, k in kept if k is None)
+        out[p.stem] = {"objects": len(kept), "a": len(objs), "b": n_b, "joined": joined, "added": added}
+    with open(da / "combined.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, ["image", "id", "class", "area_px", "x", "y"])
         w.writeheader()
         w.writerows(rows)
     return out
