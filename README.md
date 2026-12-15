@@ -179,6 +179,11 @@ target).
 `data_examples/yeast_overlap_300imgs_training/` holds those 200 images and 100 new ones
 (`yeast_201` to `yeast_300`, 29 of them confluent): `make_levures_6classes.py 100 folder 300
 overlap confluent=0.25`, renumbered after the first 200.
+`data_examples/yeast_nonoverlap_100imgs_training/` takes 100 of these 300 images at random
+with one-class masks for a simple U-Net (one output): only the parts of a cell or bud that
+no other object covers, parted from every neighbor by a band of background (2 pixels on each
+side), each object being exactly one blob (its largest piece; one almost hidden under others
+is dropped). `make_yeast_nonoverlap.py 100` (seed 100; a 5th argument sets the gap).
 `data_examples/celegans_overlap_200imgs_training/` gives worms that cross each other
 (`make_celegans_overlap.py`, 200 images, seed 2027). It has 4 overlapping classes: Worm A,
 Worm B and Worm C, interchangeable (group 1-3), and Egg. The images hold 985 worms, 582 of
