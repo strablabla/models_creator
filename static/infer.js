@@ -76,7 +76,7 @@
     applyMode();
   });
   bus.on('use-model', name => { $('#inf-model').value = name; applyMode(); });
-  bus.on('tab', t => { if (t === 'infer') refreshModels(); });
+  bus.on('tab', t => { if (t === 'infer') { refreshModels(); refreshDatasets(); } });
 
   async function uploadModel(file) {
     if (!/\.(pt|pth|keras|h5|zip)$/i.test(file.name)) { toast('A .pt, .pth, .keras, .h5 file, or the .zip of an nnU-Net model, is needed', true); return; }
@@ -170,6 +170,28 @@
 
   setupDrop($('#img-drop'), files => run(files, true));
   $('#img-pick').addEventListener('change', e => { run(filesFromInput(e.target), true); e.target.value = ''; });
+
+  // ---------- a test set of the Data tab ----------
+  // the datasets whose name holds "test": all their images are added
+  bus.on('datasets', list => {
+    fillSelect($('#inf-ds'), list.filter(d => d.count && /test/i.test(d.name)).map(d => ({ value: d.name, label: `${d.name} (${d.count})` })),
+      $('#inf-ds').value, 'No test set in Data');
+  });
+  $('#inf-ds-add').addEventListener('click', async () => {
+    const ds = $('#inf-ds').value;
+    if (!ds) { toast('No dataset with "test" in its name in Data', true); return; }
+    try {
+      const names = (await api(`/api/datasets/${enc(ds)}/items`)).map(it => it.name);
+      if (!names.length) { toast(`No image in "${ds}"`, true); return; }
+      toast(`Loading the ${names.length} images of "${ds}"…`);
+      const files = await Promise.all(names.map(async n => {
+        const r = await fetch(`/api/datasets/${enc(ds)}/image/${enc(n)}`);
+        if (!r.ok) throw new Error(`${n}: ${r.statusText}`);
+        return { file: new File([await r.blob()], `${n}.png`, { type: 'image/png' }), path: `${n}.png` };
+      }));
+      run(files, true);
+    } catch (e) { toast(e.message, true); }
+  });
   $('#inf-model').addEventListener('change', async () => {
     applyMode();
     if (!is3dModel($('#inf-model').value) && st.files.length &&

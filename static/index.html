@@ -288,6 +288,10 @@
       <div class="muted only-2d">Drop images or a folder</div>
       <div class="muted only-3d hidden">Drop multi-page TIFF files, or folders of 2D slices (one per volume)</div>
       <label class="btn only-2d">Choose images…<input type="file" id="img-pick" accept="image/*,.tif,.tiff" multiple hidden></label>
+      <div class="from-data only-2d" title="All the images of a dataset of the Data tab whose name holds “test”">
+        <div class="muted small">or a test set put in Data</div>
+        <div class="row"><select id="inf-ds"></select><button class="btn" id="inf-ds-add">Add</button></div>
+      </div>
       <div class="row only-3d hidden">
         <label class="btn">Choose TIFF files…<input type="file" id="vol-pick" accept=".tif,.tiff" multiple hidden></label>
         <label class="btn">Choose a folder of slices…<input type="file" id="vol-pick-dir" webkitdirectory multiple hidden></label>

@@ -163,7 +163,9 @@ two classes. **Objects** shows each object in its color (mixed where they overla
 image gives the number of objects and of those overlapping another one, and the zip holds
 `instances/` (the pictures) and `instances.csv` (image, id, class, area, centroid, the
 objects it overlaps). `data_examples/yeast_overlap_test_12imgs/` holds 12 other images to
-test (`make_levures_6classes.py 12 yeast_overlap_test_12imgs 12 overlap`). On them (415
+test (`make_levures_6classes.py 12 yeast_overlap_test_12imgs 12 overlap`), and
+`data_examples/yeast_overlap_test_30imgs/` 30 more of the same kind (seed 30, 1003 cells and
+493 buds). On the 12 (415
 mother cells, 285 overlapping another one), a model trained 200 epochs on the 10 training
 images finds 318 mother cells by Channels (F1 0.61) and 387 by Shapes on its cell mask
 (F1 0.86); trained 100 epochs on the 60 images of `data_examples/yeast_overlap_60imgs_training/`
@@ -364,7 +366,8 @@ saved after each improvement. At the end, nnU-Net predicts the whole validation 
 with the best model and gives their Dice. Its log can be unfolded under the curves.
 
 **Inference**: choose a model, or drop a `.pt`, `.keras`, `.h5` file or the `.zip` of an
-nnU-Net model, then drop images.
+nnU-Net model, then drop images, or pick a test set put in Data (the datasets whose name holds
+"test") and **Add** all its images.
 They can be of any size: the prediction is made at 512×512, then brought back to the image's
 size. Results show as a mosaic, or stacked with a before/after slider. Image size (slider or
 Ctrl + wheel), opacity, color and threshold can be adjusted. **Zoom**: Shift + wheel on an image
