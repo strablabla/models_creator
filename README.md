@@ -176,6 +176,9 @@ does better on such round cells.
 without it the images are those of before). In the confluent ones the recoloring by position
 finds no free class for about 3 % of the cells (they stay merged with a neighbor in the
 target).
+`data_examples/yeast_overlap_300imgs_training/` holds those 200 images and 100 new ones
+(`yeast_201` to `yeast_300`, 29 of them confluent): `make_levures_6classes.py 100 folder 300
+overlap confluent=0.25`, renumbered after the first 200.
 `data_examples/celegans_overlap_200imgs_training/` gives worms that cross each other
 (`make_celegans_overlap.py`, 200 images, seed 2027). It has 4 overlapping classes: Worm A,
 Worm B and Worm C, interchangeable (group 1-3), and Egg. The images hold 985 worms, 582 of
