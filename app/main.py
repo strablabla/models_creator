@@ -542,7 +542,7 @@ async def predict(sid: str, model: str = Form(...), threshold: float = Form(0.5)
 
 @app.get("/api/inference/sessions/{sid}/{kind}/{item}")
 def session_file(sid: str, kind: str, item: str, size: int | None = None):
-    if kind not in ("imgs", "masks", "tracks", "instances"):
+    if kind not in ("imgs", "masks", "tracks", "instances", "combined"):
         raise HTTPException(404)
     d = _guard(inference.session_dir, sid)
     _guard(storage.check_name, item)
@@ -554,6 +554,14 @@ def separate_instances(sid: str, min_size: int = Body(30), method: str = Body("c
     """The objects of the predicted masks: the connected components of each
     class ("channels"), or touching objects split by shape ("shapes")."""
     return _guard(inference.separate_session, sid, min_size, method)
+
+
+@app.post("/api/inference/sessions/{sid}/combine")
+def combine_instances(sid: str, other: str = Body(...), min_size: int = Body(30), method: str = Body("channels")):
+    """The objects of this session (model A) corrected by `other`: the same
+    images predicted by a model B of the parts of objects no other covers."""
+    _guard(inference.session_dir, other)
+    return _guard(inference.combine_sessions, sid, other, min_size, method)
 
 
 @app.get("/api/inference/sessions/{sid}/zip")

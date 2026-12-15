@@ -336,6 +336,7 @@
       </select></label>
     <label title="Pieces smaller than this (px, at 512×512) are left out">Min. size <input type="number" id="inf-inst-min" value="30" min="0" max="5000" style="width: 70px"></label>
     <button id="inf-inst-run">Separate</button>
+    <label class="hidden" id="inf-combine-row" title="Model A (overlapping objects) corrected by model B, trained on the parts of objects that no other covers, one blob per object: each blob of B goes to the object of A it shares most with, which takes it; the other objects of A lose its pixels (an object cut in pieces by A becomes one again); a blob of B touching no object of A is a new object. Shown in a third picture; in the zip: combined/ and combined.csv"><input type="checkbox" id="inf-combine"> A corrected by B</label>
     <span class="muted" id="inf-inst-msg"></span>
   </div>
   <div id="inf-results" class="mosaic only-2d"></div>

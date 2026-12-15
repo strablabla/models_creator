@@ -158,6 +158,9 @@ label { color: var(--muted); }
 .column.pairs .res { width: min(100%, calc(2 * var(--size, 600px) + 6px)); }
 .res .panes { display: grid; grid-template-columns: 1fr; gap: 6px; }
 .res.pair .panes { grid-template-columns: 1fr 1fr; }
+.mosaic.trios { grid-template-columns: repeat(auto-fill, minmax(calc(3 * var(--size, 260px) + 12px), 1fr)); }
+.column.trios .res { width: min(100%, calc(3 * var(--size, 600px) + 12px)); }
+.res.trio .panes { grid-template-columns: 1fr 1fr 1fr; }
 .res .pane { min-width: 0; }
 .res .pane .mname { font-size: 12px; padding: 5px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .res .pane .mname i { display: inline-block; font-style: normal; color: var(--muted); font-weight: 400; margin-right: 4px; }

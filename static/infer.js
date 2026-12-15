@@ -219,11 +219,63 @@
   function setupInstances() {
     const ss = sessions();
     $('#inf-inst').classList.toggle('hidden', !ss.length);
+    $('#inf-combine-row').classList.toggle('hidden', ss.length < 2);
     if (!ss.length) return;
     $('#inf-inst-method').value = hasGroups(ss[0][1]) ? 'channels' : 'shapes';
     // interchangeable classes: the objects are what the model is for, separated at once
     if (ss.some(([, res]) => hasGroups(res))) separateObjects(true);
+    else if (ss.length > 1 && $('#inf-combine').checked) combineObjects();
   }
+
+  // ---------- A corrected by B ----------
+  // B: a model of the parts of objects that no other covers, one blob per object;
+  // each blob of B goes to the object of A it shares most with (app/instances.py
+  // correct). Shown in a third pane of each card.
+  async function combineObjects() {
+    if (sessions().length < 2) return;
+    const method = st.instMethods?.[0] || (hasGroups(st.results) ? 'channels' : 'shapes');
+    const prev = st.instInfo?.text || '';
+    $('#inf-inst-msg').textContent = [prev, 'A corrected by B…'].filter(Boolean).join(' · ');
+    try {
+      const r = await api(`/api/inference/sessions/${st.sid}/combine`, {
+        method: 'POST', json: { other: st.sidB, min_size: +$('#inf-inst-min').value || 0, method },
+      });
+      if (!$('#inf-combine').checked) return;  // unchecked meanwhile
+      let n = 0, nj = 0, na = 0;
+      for (const c of $$('.res', resEl)) {
+        const x = r[c._name];
+        if (!x) continue;
+        n += x.objects; nj += x.joined; na += x.added;
+        let p = c._panes.find(q => q._combined);
+        if (!p) {
+          p = makePane(c, c._panes[0]._it, st.sid, ['A+B', 'A corrected by B'], c._panes[0]._it, 'combined');
+          c._panes.push(p);
+          $('.panes', c).appendChild(p);
+          c.classList.add('trio');
+          applyZoom(c);
+        }
+        $('.stats', p).textContent = `${x.objects} object${x.objects === 1 ? '' : 's'} (${x.a} in A)`;
+        $('.inst-cap', p).textContent = `${x.joined} joined · ${x.added} added by B`;
+        const im = new Image();
+        im.onload = () => { p._mask = p._inst = im; paint(p); };
+        im.src = `/api/inference/sessions/${st.sid}/combined/${enc(c._name)}?t=${Date.now()}`;
+      }
+      st.combined = true;
+      resEl.classList.add('trios');
+      $('#inf-inst-msg').textContent = [prev, `A corrected by B (${method}): ${n} object(s), ${nj} blob(s) of B joining pieces of A, ${na} object(s) added · combined.csv in the zip`].filter(Boolean).join(' · ');
+    } catch (e) { $('#inf-inst-msg').textContent = prev; toast(e.message, true); }
+  }
+  function removeCombined() {
+    st.combined = false;
+    resEl.classList.remove('trios');
+    for (const c of $$('.res', resEl)) {
+      for (const p of c._panes.filter(q => q._combined)) p.parentNode.removeChild(p);
+      c._panes = c._panes.filter(p => !p._combined);
+      c.classList.remove('trio');
+    }
+    $('#inf-inst-msg').textContent = st.instInfo?.text || '';
+  }
+  $('#inf-combine').addEventListener('change', e => (e.target.checked ? combineObjects() : removeCombined()));
 
   async function separateObjects(auto = false) {
     const ss = sessions();
@@ -231,10 +283,12 @@
     $('#inf-inst-msg').textContent = 'Separating…';
     const msgs = [];
     st.instInfo = { methods: {}, min_size: +$('#inf-inst-min').value || 0, text: '' };
+    st.instMethods = [];
     try {
       for (const [sid, res, model, k] of ss) {
         // at once: each model with its method (channels with interchangeable classes, else shapes)
         const method = auto ? (hasGroups(res) ? 'channels' : 'shapes') : $('#inf-inst-method').value;
+        st.instMethods[k] = method;
         st.instInfo.methods['AB'[k]] = method === 'channels' ? 'Channels (connected components)' : 'Shapes (watershed + circle)';
         const r = await api(`/api/inference/sessions/${sid}/instances`, {
           method: 'POST', json: { min_size: +$('#inf-inst-min').value || 0, method },
@@ -255,6 +309,7 @@
       st.instInfo.text = msgs.join(' · ');
       $('[data-show=objects]').classList.remove('hidden');
       if ((auto && st.show === 'overlay') || !auto) setShow('objects');
+      if (ss.length > 1 && $('#inf-combine').checked) await combineObjects();
     } catch (e) { $('#inf-inst-msg').textContent = msgs.join(' · '); toast(e.message, true); }
   }
   $('#inf-inst-run').addEventListener('click', () => separateObjects());
@@ -308,21 +363,23 @@
     return c;
   }
 
-  // it: the result of a model (null: its prediction failed, the image alone, from `img`)
-  function makePane(c, it, sid, title, img = it) {
+  // it: the result of a model (null: its prediction failed, the image alone, from `img`);
+  // kind 'combined': A corrected by B, already in colors, loaded by combineObjects
+  function makePane(c, it, sid, title, img = it, kind = null) {
     const p = document.createElement('div');
     p.className = 'pane';
     p._card = c;
     p._it = it;
+    p._combined = kind === 'combined';
     p.innerHTML = (title ? '<div class="mname"><i></i><span></span></div>' : '') +
       `<div class="frame"><div class="zoom"><img draggable="false"><canvas></canvas></div>
         <div class="split hidden"></div><span class="lbl l hidden" style="left:6px">image</span><span class="lbl r hidden" style="right:6px">prediction</span>
         <span class="lbl z hidden" title="Double-click: the whole image again"></span></div>` +
-      `<div class="cap muted stats">${!it ? 'no prediction' : it.tracks != null
+      `<div class="cap muted stats">${p._combined ? '' : !it ? 'no prediction' : it.tracks != null
         ? `${it.tracks} track${it.tracks === 1 ? '' : 's'} <a href="#" class="tk-open" title="Open in Processing › Tracking: date by date, table, CSV">open</a>`
         : (it.coverage * 100).toFixed(1) + '% of the image'}</div>` +
       (it && it.tracks == null ? '<div class="cap inst-cap muted"></div>' : '') +
-      (it && it.classes ? `<div class="cap cls-shares">${it.classes.map((k, i) =>
+      (it && it.classes && !p._combined ? `<div class="cap cls-shares">${it.classes.map((k, i) =>
         `<span title="${escapeAttr(k.name)}"><i style="background:${safeColor(k.color)}"></i>${((it.class_shares?.[i] || 0) * 100).toFixed(1)}%</span>`).join('')}</div>` : '');
     if (title) {
       $('.mname i', p).textContent = title[0];
@@ -331,7 +388,8 @@
     }
     const base = `/api/inference/sessions/${it ? sid : st.sid}`;
     $('img', p).src = `${base}/imgs/${enc(img.name)}`;
-    if (it) {
+    if (it && p._combined) p._name = it.name;
+    else if (it) {
       p._name = it.name;
       const m = new Image();
       m.onload = () => { p._mask = m; paint(p); };
@@ -422,7 +480,7 @@
       placeSplit(p);
       return;
     }
-    if (p._tracks) {  // already in colors
+    if (p._tracks || p._combined) {  // already in colors
       cv.width = p._mask.naturalWidth; cv.height = p._mask.naturalHeight;
       const x = cv.getContext('2d');
       if (st.show === 'mask') { x.fillStyle = '#000'; x.fillRect(0, 0, cv.width, cv.height); } else x.clearRect(0, 0, cv.width, cv.height);
@@ -459,7 +517,7 @@
   function setMode(mode) {
     st.mode = mode;
     $$('#inf-mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
-    resEl.className = mode + (st.sidB ? ' pairs' : '');
+    resEl.className = mode + (st.sidB ? ' pairs' : '') + (st.combined ? ' trios' : '');
     // each mode keeps its own size
     const sz = $('#inf-size');
     if (mode === 'column') { sz.min = 300; sz.max = 2400; sz.value = st.colSize ||= 800; }
@@ -523,6 +581,9 @@
 
   function resetInstances() {
     st.instInfo = null;
+    st.instMethods = null;
+    st.combined = false;
+    resEl.classList.remove('trios');
     $('#inf-inst').classList.add('hidden');
     $('#inf-inst-msg').textContent = '';
     $('[data-show=objects]').classList.add('hidden');
@@ -564,7 +625,7 @@
         const it0 = p0._it || {};
         const img = await toDataURL($('img', p0).src);
         const panes = [];
-        for (const p of c._panes) {
+        for (const p of c._panes.filter(q => !q._combined)) {  // the export shows A and B
           const it = p._it;
           if (!it || !p._mask) { panes.push(null); continue; }
           panes.push({
