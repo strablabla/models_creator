@@ -162,7 +162,16 @@ segmentation model, with one of two methods:
 two classes. **Objects** shows each object in its color (mixed where they overlap), each
 image gives the number of objects and of those overlapping another one, and the zip holds
 `instances/` (the pictures) and `instances.csv` (image, id, class, area, centroid, the
-objects it overlaps). `data_examples/yeast_overlap_test_12imgs/` holds 12 other images to
+objects it overlaps). **A corrected by B** (when comparing two models): model A gives the
+overlapping objects, model B, trained on the parts of objects that no other covers (one
+blob per object, as `yeast_nonoverlap_100imgs_training`), corrects them. Each blob of B goes
+to the object of A it shares most pixels with, which takes it (union); the other objects of
+A lose its pixels, so an object A cut in pieces becomes one again; two blobs of B in one
+object of A both go to it; a blob touching no object of A is a new object. A third picture
+shows the result, and the zip holds `combined/` and `combined.csv`. With the 300-image
+model as A and the non-overlap one as B, the false objects drop by a third (38 to 26 on the
+12 test images, 102 to 64 on the 30), F1 0.949 to 0.958 and 0.945 to 0.957, the cells
+gaining most. `data_examples/yeast_overlap_test_12imgs/` holds 12 other images to
 test (`make_levures_6classes.py 12 yeast_overlap_test_12imgs 12 overlap`), and
 `data_examples/yeast_overlap_test_30imgs/` 30 more of the same kind (seed 30, 1003 cells and
 493 buds). On the 12 (415
