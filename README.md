@@ -211,6 +211,11 @@ are 3 times smaller (about 10 px wide) and 9 times as many per image. On such im
 depth-5 U-Net gets twice the field of view of a worm: trained 100 epochs on 100 images, it
 finds 284 of the 456 worms of 12 test images made the same way (F1 0.49), where the same
 network trained on full-size worms gets F1 0.29 on them.
+`data_examples/training/celegans/celegans_overlap_zoom6_150imgs_training/` goes twice as far:
+`make_celegans_overlap.py 150 folder 2027 6`, a field 6 times wider drawn at 3072 px, the
+worms half the size of zoom 3 (adults about 53 px long, 5 px wide), 150 images holding
+22239 worms, 13037 of them lying across another one (about 5 s an image, each worm, egg
+and speck being computed over its own box only).
 
 *Images of N channels*: a TIFF of 2, 4, 9… channels (not RGB) keeps its channels, and the
 U-Net trained on it takes N channels in. Every axis besides Y and X counts as channels: the
