@@ -1,6 +1,7 @@
 """User settings, kept in data/settings.json."""
 import json
 import threading
+from pathlib import Path
 
 from . import storage
 
@@ -12,6 +13,7 @@ DEFAULTS = {
     "threads": 0,             # CPU threads, 0 = framework default
     "network": "local",       # local (this computer only) | open (other computers too)
     "idle_stop": 120,         # s without any open page before the server stops (0 = never), see lifecycle.py
+    "copy_dir": "",           # a folder the model is copied to at the end of each training ("" = none)
 }
 CHOICES = {
     "theme": ("dark", "light", "system"),
@@ -52,6 +54,17 @@ def update(changes: dict) -> dict:
             raise ValueError("threads must be between 0 and 256")
         if k == "idle_stop" and (isinstance(v, bool) or not isinstance(v, int) or not (v == 0 or 60 <= v <= 86400)):
             raise ValueError("idle_stop must be 0 (never) or between 60 and 86400 s")
+        if k == "copy_dir":
+            if not isinstance(v, str):
+                raise ValueError("copy_dir must be a folder path")
+            v = v.strip().strip('"')
+            if v:
+                p = Path(v).expanduser()
+                if not p.is_absolute():
+                    raise ValueError("The copy folder must be a full path (C:\\… or /…)")
+                if not p.is_dir():
+                    raise ValueError(f"No such folder: {p}")
+                v = str(p.resolve())
         cur[k] = v
     with _lock:
         tmp = PATH.with_suffix(".tmp")

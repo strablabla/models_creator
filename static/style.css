@@ -215,6 +215,8 @@ label { color: var(--muted); }
 .setting { display: flex; justify-content: space-between; align-items: center; gap: 16px;
   padding: 12px 0; border-top: 1px solid var(--line); }
 .setting:first-of-type { border-top: 0; }
+.setting .copy-dir { flex: 0 0 auto; }
+.setting .copy-dir input { width: 360px; max-width: 40vw; font-family: var(--mono, monospace); }
 .s-title { font-weight: 600; }
 .note.warn { border-left-color: var(--danger); }
 #set-network-info code { user-select: all; }

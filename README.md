@@ -523,7 +523,11 @@ ONNX Runtime… when installed).
 
 **Settings**: dark, light or system theme; the framework for new trainings, PyTorch (`.pt`
 models) or TensorFlow / Keras (`.keras` models), while Inference opens both whatever this
-setting; the device (auto or CPU only) and the number of CPU threads. Settings are kept in
+setting; the device (auto or CPU only) and the number of CPU threads; Models > **Copy after
+training**, a folder (full path, on the computer the application runs on) where each trained
+model, with its `.json`, is also copied at the end of the training (stopped ones too), the
+message of the training saying where, or why not (folder gone). Only this computer can change
+it when the network is open. Settings are kept in
 `data/settings.json`. TensorFlow reads the device and threads only when it is first loaded:
 after changing them, restart the application.
 

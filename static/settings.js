@@ -78,7 +78,7 @@ let SETTINGS = null;
   }
 
   async function loadNetwork() {
-    try { network = await api('/api/network'); renderNetwork(); } catch (e) { toast(e.message, true); }
+    try { network = await api('/api/network'); render(); } catch (e) { toast(e.message, true); }
   }
 
   function render() {
@@ -88,6 +88,9 @@ let SETTINGS = null;
     seg('set-device', SETTINGS.device);
     seg('set-idle-stop', String(SETTINGS.idle_stop));
     if (document.activeElement !== $('#set-threads')) $('#set-threads').value = SETTINGS.threads;
+    if (document.activeElement !== $('#set-copy-dir')) $('#set-copy-dir').value = SETTINGS.copy_dir || '';
+    const local = !network || network.client_is_local;
+    ['#set-copy-dir', '#set-copy-dir-save', '#set-copy-dir-clear'].forEach(s => $(s).disabled = !local);
     renderFrameworks();
   }
 
@@ -101,6 +104,10 @@ let SETTINGS = null;
     await save({ network: b.dataset.v });
     loadNetwork();
   }));
+  const saveCopyDir = v => { if (v !== (SETTINGS.copy_dir || '')) save({ copy_dir: v }); };
+  $('#set-copy-dir-save').addEventListener('click', () => saveCopyDir($('#set-copy-dir').value.trim()));
+  $('#set-copy-dir').addEventListener('keydown', e => { if (e.key === 'Enter') saveCopyDir(e.target.value.trim()); });
+  $('#set-copy-dir-clear').addEventListener('click', () => { $('#set-copy-dir').value = ''; saveCopyDir(''); });
   $('#set-threads').addEventListener('change', e => {
     const n = Math.max(0, Math.min(256, Math.round(+e.target.value || 0)));
     save({ threads: n });

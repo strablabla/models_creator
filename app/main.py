@@ -530,6 +530,9 @@ def put_settings(request: Request, changes: dict = Body(...)):
     if "network" in changes and changes["network"] != settings.network() \
             and not netaccess.is_local(request.client.host if request.client else None):
         raise HTTPException(403, "Network access can only be changed on the computer the application runs on.")
+    if "copy_dir" in changes and changes["copy_dir"] != settings.get()["copy_dir"] \
+            and not netaccess.is_local(request.client.host if request.client else None):
+        raise HTTPException(403, "The copy folder can only be changed on the computer the application runs on.")
     try:
         new = settings.update(changes)
     except ValueError as e:
