@@ -56,29 +56,30 @@ images is accepted too (an `imgs/` folder alone, for instance): the dataset, und
 asked, holds the images and a black mask for each, to draw in Annotation. A folder can be
 dropped anywhere in the Data tab. Images are resized to 512×512, and
 every non-black pixel of a mask counts as object. `data_examples/` holds a folder of each
-kind to try it. `data_examples/vers_celegans/` is another one: 10 synthetic brightfield
+kind to try it: `training/` the datasets to train on, `tests/` the images kept apart to
+test the models (picked in Inference once put in Data), and the scripts that make them. `data_examples/training/vers_celegans/` is another one: 10 synthetic brightfield
 images of C. elegans worms (adults and larvae, crossing at times) among eggs and dust, which
 are not in the masks; `data_examples/make_vers_celegans.py [count] [folder] [seed]` makes
-more of them. `data_examples/vers_celegans_3/` holds 3 other ones, for a quick try
-(`make_vers_celegans.py 3 data_examples/vers_celegans_3 7`), and
-`data_examples/celegans_test_12imgs/` 12 others, e.g. to test a model trained on
-`vers_celegans` (`make_vers_celegans.py 12 data_examples/celegans_test_12imgs 12`);
-`data_examples/celegans_test_12imgs_classes/` has the same 12 images with the 3 classes
+more of them. `data_examples/tests/vers_celegans_3/` holds 3 other ones, for a quick try
+(`make_vers_celegans.py 3 data_examples/tests/vers_celegans_3 7`), and
+`data_examples/tests/celegans_test_12imgs/` 12 others, e.g. to test a model trained on
+`vers_celegans` (`make_vers_celegans.py 12 data_examples/tests/celegans_test_12imgs 12`);
+`data_examples/tests/celegans_test_12imgs_classes/` has the same 12 images with the 3 classes
 of `vers_celegans_classes` (the same command, followed by `classes`).
-`data_examples/levures/` holds 10 synthetic brightfield images of budding yeast (15 to 60
+`data_examples/training/levures/` holds 10 synthetic brightfield images of budding yeast (15 to 60
 cells each, alone or in clumps, many with a bud; dark rim, bright halo, vacuoles) among
 debris and air bubbles, which are not in the masks; `data_examples/make_levures.py [count]
-[folder] [seed] [classes]` makes more of them. `data_examples/levures_test_12imgs/` holds 12
+[folder] [seed] [classes]` makes more of them. `data_examples/tests/levures_test_12imgs/` holds 12
 others to test a model trained on `levures` (`make_levures.py 12
-data_examples/levures_test_12imgs 12`), and `data_examples/levures_classes/` the same 10
+data_examples/tests/levures_test_12imgs 12`), and `data_examples/training/levures_classes/` the same 10
 images as `levures` with 2 classes, 1 = cell and 2 = bud (`make_levures.py 10
-data_examples/levures_classes 2026 classes`).
-`data_examples/yeast_classes_10imgs_training/` holds 10 images of yeast whose cells partly
+data_examples/training/levures_classes 2026 classes`).
+`data_examples/training/yeast_classes_10imgs_training/` holds 10 images of yeast whose cells partly
 overlap, with 6 classes that keep them apart: 1, 2, 3 for the cells and 4, 5, 6 for the
 buds, two cells (or two buds) that touch or overlap never having the same class, so that
 each one is found again as a connected component of its class; the object on top takes the
 pixels where they overlap (`data_examples/make_levures_6classes.py [count] [folder] [seed]`).
-`data_examples/levures_timelapse/` is a timelapse of yeast growing on glucose: 21 images,
+`data_examples/training/levures_timelapse/` is a timelapse of yeast growing on glucose: 21 images,
 one every 6 min for 2 hours, from 3 cells to 6 cells and 3 buds. The cells follow a model of
 the budding cycle in rich medium at 30 °C (doubling in about 90 min, G1 ended by size,
 about 75 min budded, axial budding of haploid cells, cells pushed by their neighbours as
@@ -87,9 +88,9 @@ they grow). `masks/` holds the cells and buds (0 / 255), `ids/` the number of ea
 from whom and when, and `timelapse.gif` the sequence to look at.
 `data_examples/make_levures_timelapse.py [folder] [seed] [minutes] [every]` makes others;
 with `confluence` in place of the minutes, it runs until the cells cover 85 % of the field.
-`data_examples/levures_confluence/` is the same culture until then: 99 images, 9 h 48 min,
+`data_examples/training/levures_confluence/` is the same culture until then: 99 images, 9 h 48 min,
 the three microcolonies growing, merging and filling the field (193 cells and 141 buds).
-`data_examples/bacteries_timelapse/` is the same for rod-shaped bacteria (E. coli on an
+`data_examples/training/bacteries_timelapse/` is the same for rod-shaped bacteria (E. coli on an
 agarose pad with LB, 37 °C) in phase contrast: 49 images, one every 3 min, from 3 cells
 until confluence at 2 h 24 min (477 cells). The rods grow in length, doubling in about
 20 min, and divide in the middle once they have added about 2 µm (the "adder"), with a
@@ -103,9 +104,9 @@ masks then holding the class of each pixel. Values 1 to 20 are taken as class nu
 (0 = background); masks in colors give a class per color, in that color; other gray levels,
 up to 20 of them, give classes in increasing order. A mask of a single value, or of more
 than 20 (anti-aliased edges, JPEG), is one class: every non-black pixel. Classes can also
-be added in Annotation. `data_examples/vers_celegans_classes/` holds the same 10 worm images
+be added in Annotation. `data_examples/training/vers_celegans_classes/` holds the same 10 worm images
 with 3 classes (1 = adult, 2 = larva, 3 = egg), made by
-`make_vers_celegans.py 10 data_examples/vers_celegans_classes 2026 classes`. On disk the
+`make_vers_celegans.py 10 data_examples/training/vers_celegans_classes 2026 classes`. On disk the
 classes are named in `classes.json`; masks of one class stay 0 / 255, and 255 still reads
 as class 1 once there are several, so classes can be added without touching the masks.
 A `classes.json` in the dropped folder gives the dataset its classes (names, colors, and
@@ -133,7 +134,7 @@ the share of each class under each image (their sum may pass the coverage). → 
 them in a dataset of overlapping classes (one of one class takes them, its masks becoming
 class 1). Overlapping classes separate *different* classes that overlap; two objects of the
 same class that overlap still form one blob, hence the coloring of
-`yeast_classes_10imgs_training`. `data_examples/yeast_overlap_10imgs_training/` holds the
+`yeast_classes_10imgs_training`. `data_examples/training/yeast_overlap_10imgs_training/` holds the
 same kind of images with these 6 classes overlapping: each cell and bud keeps its whole
 shape, also under the one on top, and two objects of the same class never touch over their
 whole shapes (`make_levures_6classes.py 10 overlap`, with its `classes.json`). The
@@ -172,37 +173,37 @@ shows the result, the zip holds `combined/` and `combined.csv`, and the HTML exp
 adds it as a third picture on each image, with a line in its Models tab. With the 300-image
 model as A and the non-overlap one as B, the false objects drop by a third (38 to 26 on the
 12 test images, 102 to 64 on the 30), F1 0.949 to 0.958 and 0.945 to 0.957, the cells
-gaining most. `data_examples/yeast_overlap_test_12imgs/` holds 12 other images to
-test (`make_levures_6classes.py 12 yeast_overlap_test_12imgs 12 overlap`), and
-`data_examples/yeast_overlap_test_30imgs/` 30 more of the same kind (seed 30, 1003 cells and
+gaining most. `data_examples/tests/yeast_overlap_test_12imgs/` holds 12 other images to
+test (`make_levures_6classes.py 12 data_examples/tests/yeast_overlap_test_12imgs 12 overlap`), and
+`data_examples/tests/yeast_overlap_test_30imgs/` 30 more of the same kind (seed 30, 1003 cells and
 493 buds). On the 12 (415
 mother cells, 285 overlapping another one), a model trained 200 epochs on the 10 training
 images finds 318 mother cells by Channels (F1 0.61) and 387 by Shapes on its cell mask
-(F1 0.86); trained 100 epochs on the 60 images of `data_examples/yeast_overlap_60imgs_training/`
-(`make_levures_6classes.py 60 yeast_overlap_60imgs_training 777 overlap`, an hour on a CPU), 354 by Channels (F1 0.87, 225 of the overlapping
+(F1 0.86); trained 100 epochs on the 60 images of `data_examples/training/yeast_overlap_60imgs_training/`
+(`make_levures_6classes.py 60 data_examples/training/yeast_overlap_60imgs_training 777 overlap`, an hour on a CPU), 354 by Channels (F1 0.87, 225 of the overlapping
 ones) and 373 by Shapes (F1 0.93, 244): Channels gains most from more images, Shapes still
 does better on such round cells.
-`data_examples/yeast_overlap_200imgs_training/` has 200 such images, 43 of them confluent
+`data_examples/training/yeast_overlap_200imgs_training/` has 200 such images, 43 of them confluent
 (300 to 500 cells covering 65-85 % of the image, almost all in clumps): `make_levures_6classes.py
 200 yeast_overlap_200imgs_training 200 overlap confluent=0.25` (the share of confluent images;
 without it the images are those of before). In the confluent ones the recoloring by position
 finds no free class for about 3 % of the cells (they stay merged with a neighbor in the
 target).
-`data_examples/yeast_overlap_300imgs_training/` holds those 200 images and 100 new ones
+`data_examples/training/yeast_overlap_300imgs_training/` holds those 200 images and 100 new ones
 (`yeast_201` to `yeast_300`, 29 of them confluent): `make_levures_6classes.py 100 folder 300
 overlap confluent=0.25`, renumbered after the first 200.
-`data_examples/yeast_nonoverlap_100imgs_training/` takes 100 of these 300 images at random
+`data_examples/training/yeast_nonoverlap_100imgs_training/` takes 100 of these 300 images at random
 with one-class masks for a simple U-Net (one output): only the parts of a cell or bud that
 no other object covers, parted from every neighbor by a band of background (2 pixels on each
 side), each object being exactly one blob (its largest piece; one almost hidden under others
 is dropped). `make_yeast_nonoverlap.py 100` (seed 100; a 5th argument sets the gap).
-`data_examples/celegans_overlap_200imgs_training/` gives worms that cross each other
+`data_examples/training/celegans_overlap_200imgs_training/` gives worms that cross each other
 (`make_celegans_overlap.py`, 200 images, seed 2027). It has 4 overlapping classes: Worm A,
 Worm B and Worm C, interchangeable (group 1-3), and Egg. The images hold 985 worms, 582 of
 them lying across another one. Each worm keeps its whole body in its class, the part under
 the other worm included. The worms are translucent: where two of them cross, the image
-shows both. `data_examples/celegans_overlap_test_12imgs/` holds 12 other images to test
-(`make_celegans_overlap.py 12 data_examples/celegans_overlap_test_12imgs 1212`, 54 worms,
+shows both. `data_examples/tests/celegans_overlap_test_12imgs/` holds 12 other images to test
+(`make_celegans_overlap.py 12 data_examples/tests/celegans_overlap_test_12imgs 1212`, 54 worms,
 32 lying across another one). A fourth argument zooms out: `make_celegans_overlap.py 100
 folder 2027 3` draws a field 3 times wider at 1536 px and reduces it to 512, so the worms
 are 3 times smaller (about 10 px wide) and 9 times as many per image. On such images a
@@ -220,12 +221,12 @@ pixel. All the images of a dataset have the same number of channels: another num
 refused. Gray images, RGB and RGBA are read as before (3 channels). 3D volumes (nnU-Net)
 still get one gray channel.
 
-`data_examples/traces_9ch/` is such a dataset: 60 images of 9 channels, each channel a date
+`data_examples/training/traces_9ch/` is such a dataset: 60 images of 9 channels, each channel a date
 t = 0…8, with 2 to 5 disks moving in the plane from one date to the next, and blobs seen at
 one date only. The mask of an image is the track of each disk, the area it sweeps from t = 0
 to t = 8; the blobs are not in it, so the network has to look at all the channels.
 `data_examples/make_traces_9ch.py` builds it again (`uv run --no-sync data_examples/make_traces_9ch.py`).
-`data_examples/traces_9ch_test/` holds 6 other images of the same kind, with their masks, to
+`data_examples/tests/traces_9ch_test/` holds 6 other images of the same kind, with their masks, to
 test a model in Inference: a U-Net trained on `traces_9ch` (PyTorch, 16 base filters, 40
 epochs, about 14 minutes on a CPU) found their tracks with a mean IoU of 0.95.
 
@@ -248,7 +249,7 @@ integers (up to 20) are kept as class numbers, other values (0/255 masks, colors
 classes 1, 2, 3… in increasing order. In 2D mode, a folder whose `imgs/` holds sub-folders
 of slices is offered as 3D.
 
-`data_examples/noyaux_3d/` is a small synthetic 3D example to try it: five 16-bit volumes
+`data_examples/training/noyaux_3d/` is a small synthetic 3D example to try it: five 16-bit volumes
 of 32×64×64 voxels of 1 µm with nuclei (class 1) and their nucleoli (class 2). Four are
 multi-page TIFF files, the fifth a folder of PNG slices, with their labels in `masks/`
 (`noyaux_01_mask.tif`…, values 0 / 127 / 254). On a CPU, 20 epochs of 10 iterations in
@@ -494,7 +495,7 @@ new data, without drawing them:
 The objects in no track are left out of the labels. The dataset is then ready for a U-Net
 tracking model. With the *Labels* method, the saved labels can be opened again and checked.
 
-`data_examples/suivi_2d/` is a sequence to try it, to drop in Data: 30 frames with their
+`data_examples/training/suivi_2d/` is a sequence to try it, to drop in Data: 30 frames with their
 masks, small cells wandering, three pairs of fast ones that cross, one that leaves the
 field, one that enters, and one missing from a mask for a frame. With the default
 parameters, Nearest and Hungarian give the same tracks there (the objects are sparse), and

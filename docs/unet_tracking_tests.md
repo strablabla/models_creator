@@ -22,7 +22,7 @@ Kalman 192 and Hungarian 168.
 ## Model
 
 - The model was trained on the dataset `traces_9ch`: 60 images of 9 channels
-  (dates), with the track labels `data_examples/traces_9ch/masks/*.tif`.
+  (dates), with the track labels `data_examples/training/traces_9ch/masks/*.tif`.
 - Task: U-Net tracking. A window of 3 dates goes in. The network gives the
   presence and the displacement (dx, dy) to the next date.
 - PyTorch on CPU: 8 epochs in about 26 min. Validation: IoU 0.91, displacement
@@ -35,8 +35,8 @@ The data are made by `data_examples/make_traces_9ch.py [count] [folder] [prefix]
 
 | Set           | Command                                                          |
 |---------------|------------------------------------------------------------------|
-| training      | `make_traces_9ch.py` (data_examples/traces_9ch)                  |
-| 6 test images | `make_traces_9ch.py 6 data_examples/traces_9ch_test test 12345`  |
+| training      | `make_traces_9ch.py` (data_examples/training/traces_9ch)                  |
+| 6 test images | `make_traces_9ch.py 6 data_examples/tests/traces_9ch_test test 12345`  |
 | 40 new images | `make_traces_9ch.py 40 <folder> big 777` (not kept in the repo)  |
 
 ## Reproduce

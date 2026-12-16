@@ -1,4 +1,4 @@
-"""Builds data_examples/levures/: synthetic brightfield images of budding
+"""Builds data_examples/training/levures/: synthetic brightfield images of budding
 yeast (Saccharomyces cerevisiae), with their masks, to try a 2D U-Net.
 
 Each image holds 15 to 60 cells, round or slightly oval, alone or in small
@@ -18,7 +18,7 @@ masks/yeast_NN_mask.png: 0 / 255, the cells (buds included).
 With "classes" the masks hold 2 classes instead: 1 = cell, 2 = bud
 (0 = background; debris and bubbles are still background). data_examples/
 levures_classes is made with
-    10 data_examples/levures_classes 2026 classes
+    10 data_examples/training/levures_classes 2026 classes
 (the same images as levures).
 """
 import sys
@@ -28,7 +28,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 S = 512
-OUT = Path(__file__).resolve().parent / "levures"
+OUT = Path(__file__).resolve().parent / "training" / "levures"
 CELL, BUD = 1, 2
 
 

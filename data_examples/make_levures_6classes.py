@@ -1,4 +1,4 @@
-"""Builds data_examples/yeast_classes_10imgs_training/: synthetic brightfield
+"""Builds data_examples/training/yeast_classes_10imgs_training/: synthetic brightfield
 images of budding yeast as in make_levures.py, but with cells that partly
 overlap, and masks of 6 classes that keep them apart:
 
@@ -42,8 +42,8 @@ from scipy.ndimage import binary_dilation
 
 from make_levures import S, bubble, debris, ellipse_q, smooth_noise, window
 
-OUT = Path(__file__).resolve().parent / "yeast_classes_10imgs_training"
-OUT_OVERLAP = Path(__file__).resolve().parent / "yeast_overlap_10imgs_training"
+OUT = Path(__file__).resolve().parent / "training" / "yeast_classes_10imgs_training"
+OUT_OVERLAP = Path(__file__).resolve().parent / "training" / "yeast_overlap_10imgs_training"
 NAMES = ["Cell A", "Cell B", "Cell C", "Bud A", "Bud B", "Bud C"]
 COLORS = ["#ff2d55", "#00e0ff", "#ffd23f", "#3ccf91", "#b36bff", "#ff8a00"]
 CELLS, BUDS = (1, 2, 3), (4, 5, 6)

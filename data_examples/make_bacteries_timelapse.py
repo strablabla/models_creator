@@ -1,4 +1,4 @@
-"""Builds data_examples/bacteries_timelapse/: a synthetic phase contrast
+"""Builds data_examples/training/bacteries_timelapse/: a synthetic phase contrast
 timelapse of rod-shaped bacteria (Escherichia coli) growing on an agarose
 pad with rich medium (LB, 37 °C), one image every 3 minutes, from 3 cells
 until they cover 85 % of the field (confluence).
@@ -48,7 +48,7 @@ DOUBLING = 20.0                 # min, LB at 37 °C
 ADDED = 2.0                     # µm added to the length between birth and division
 WIDTH = 0.95                    # µm
 CONFLUENT = 0.85                # part of the field covered by cells: confluence
-OUT = Path(__file__).resolve().parent / "bacteries_timelapse"
+OUT = Path(__file__).resolve().parent / "training" / "bacteries_timelapse"
 
 
 def smooth_noise(rng, shape, scale):
