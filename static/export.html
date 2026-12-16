@@ -71,6 +71,9 @@ table.cls th { color: var(--muted); font-weight: 600; }
 .res { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .res .panes { display: grid; grid-template-columns: 1fr; gap: 6px; }
 .res.pair .panes { grid-template-columns: 1fr 1fr; }
+.mosaic.trios { grid-template-columns: repeat(auto-fill, minmax(calc(3 * var(--size, 260px) + 12px), 1fr)); }
+.column.trios .res { width: min(100%, calc(3 * var(--size, 600px) + 12px)); }
+.res.trio .panes { grid-template-columns: 1fr 1fr 1fr; }
 .res .pane { min-width: 0; }
 .res .mname { font-size: 12px; padding: 5px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .res .mname i { font-style: normal; color: var(--muted); font-weight: 400; margin-right: 4px; }
@@ -135,6 +138,7 @@ table.cls th { color: var(--muted); font-weight: 600; }
   const num = (v, d = 3) => (v == null || isNaN(v) ? '—' : (+v).toFixed(d));
   const dur = s => { s = Math.round(s || 0); const h = s / 3600 | 0, m = s % 3600 / 60 | 0; return h ? `${h} h ${String(m).padStart(2, '0')} min` : m ? `${m} min ${String(s % 60).padStart(2, '0')} s` : `${s} s`; };
   const pair = D.models.length > 1;
+  const trio = pair && D.images.some(im => im.combined);  // A corrected by B: a third pane
   document.title = D.title;
   $('#title').innerHTML = `${esc(D.title)} <span>· ${esc(D.date.replace('T', ' '))} · ${D.images.length} image${D.images.length === 1 ? '' : 's'}</span>`;
 
@@ -161,6 +165,7 @@ table.cls th { color: var(--muted); font-weight: 600; }
     ];
     if (s.objects) rows.push(['Objects', esc(s.objects.text || '')],
       ['Separation', D.models.map(m => `${pair ? `<b>${m.key}</b> ` : ''}${esc(s.objects.methods?.[m.key] || '—')}`).join(' · ') + ` · min. size ${esc(s.objects.min_size)} px`]);
+    if (s.combined) rows.push(['A corrected by B', esc(s.combined) + '<div class="small muted">Each blob of B (the parts of objects that no other covers) goes to the object of A it shares most with, which takes it; the other objects of A lose its pixels; a blob touching no object of A is a new object.</div>']);
     $('#settings').innerHTML = `<h2>Inference</h2>${kv(rows)}`;
   }
 
@@ -235,7 +240,7 @@ table.cls th { color: var(--muted); font-weight: 600; }
   // ---------- results ----------
   const st = { mode: 'mosaic', show: 'overlay', color: [0, 224, 255], colSize: 800, mosSize: 260 };
   const resEl = $('#results');
-  const hasObjects = D.images.some(im => im.panes.some(p => p && p.inst));
+  const hasObjects = D.images.some(im => im.combined || im.panes.some(p => p && p.inst));
   $('[data-show=objects]').classList.toggle('hidden', !hasObjects);
 
   function colorize(maskImg, canvas, opaque, classes, overlap) {
@@ -267,12 +272,13 @@ table.cls th { color: var(--muted); font-weight: 600; }
 
   function makeCard(im) {
     const c = document.createElement('div');
-    c.className = 'res' + (pair ? ' pair' : '');
+    c.className = 'res' + (pair ? ' pair' : '') + (trio ? ' trio' : '');
     c.innerHTML = `<div class="panes"></div><div class="cap"><span class="nm"></span><span class="muted">${im.width}×${im.height}</span></div>`;
     $('.nm', c).textContent = im.name; $('.nm', c).title = im.name;
     c._name = im.name.toLowerCase();
     c._split = 0.5; c._z = 1; c._tx = 0; c._ty = 0;
     c._panes = D.models.map((m, k) => makePane(c, im, im.panes[k], pair ? m : null));
+    if (trio) c._panes.push(makePane(c, im, im.combined && { ...im.combined, combined: true }, { key: 'A+B', name: 'A corrected by B' }));
     c._panes.forEach(p => $('.panes', c).appendChild(p));
     return c;
   }
@@ -285,13 +291,18 @@ table.cls th { color: var(--muted); font-weight: 600; }
       `<div class="frame"><div class="zoom"><img draggable="false" alt=""><canvas></canvas></div>
         <div class="split hidden"></div><span class="lbl l hidden" style="left:6px">image</span><span class="lbl r hidden" style="right:6px">prediction</span>
         <span class="lbl z hidden" title="Double-click: the whole image again"></span></div>` +
-      `<div class="cap muted">${!it ? 'no prediction' : it.tracks != null ? `${it.tracks} track${it.tracks === 1 ? '' : 's'}` : (it.coverage * 100).toFixed(1) + '% of the image'}</div>` +
+      `<div class="cap muted">${!it ? 'no prediction' : it.combined ? esc(it.stats) : it.tracks != null ? `${it.tracks} track${it.tracks === 1 ? '' : 's'}` : (it.coverage * 100).toFixed(1) + '% of the image'}</div>` +
       (it && it.objects ? `<div class="cap muted">${esc(it.objects)}</div>` : '') +
-      (it && it.classes ? `<div class="cap cls-shares">${it.classes.map((k, i) =>
+      (it && it.classes && !it.combined ? `<div class="cap cls-shares">${it.classes.map((k, i) =>
         `<span title="${esc(k.name)}"><i style="background:${safeColor(k.color)}"></i>${((it.class_shares?.[i] || 0) * 100).toFixed(1)}%</span>`).join('')}</div>` : '');
     if (model) { $('.mname i', p).textContent = model.key; $('.mname span', p).textContent = model.name; $('.mname', p).title = model.name; }
     $('img', p).src = im.img;
-    if (it) {
+    if (it && it.combined) {  // the objects of A corrected by B, already in colors
+      p._combined = true;
+      const o = new Image();
+      o.onload = () => { p._mask = p._inst = o; paint(p); };
+      o.src = it.inst;
+    } else if (it) {
       p._tracks = it.tracks != null; p._classes = it.classes || null; p._overlap = !!it.overlap;
       const m = new Image();
       m.onload = () => { p._mask = m; paint(p); };
@@ -373,7 +384,7 @@ table.cls th { color: var(--muted); font-weight: 600; }
       cv.style.display = 'block';
       return placeSplit(p);
     }
-    if (p._tracks) {
+    if (p._tracks || p._combined) {
       cv.width = p._mask.naturalWidth; cv.height = p._mask.naturalHeight;
       const x = cv.getContext('2d');
       if (st.show === 'mask') { x.fillStyle = '#000'; x.fillRect(0, 0, cv.width, cv.height); } else x.clearRect(0, 0, cv.width, cv.height);
@@ -402,7 +413,7 @@ table.cls th { color: var(--muted); font-weight: 600; }
   function setMode(mode) {
     st.mode = mode;
     $$('#mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
-    resEl.className = mode + (pair ? ' pairs' : '');
+    resEl.className = mode + (pair ? ' pairs' : '') + (trio ? ' trios' : '');
     const sz = $('#size');
     if (mode === 'column') { sz.min = 300; sz.max = 2400; sz.value = st.colSize; }
     else { sz.min = 100; sz.max = 1000; sz.value = st.mosSize; }

@@ -261,8 +261,9 @@
         im.src = `/api/inference/sessions/${st.sid}/combined/${enc(c._name)}?t=${Date.now()}`;
       }
       st.combined = true;
+      st.combinedText = `${n} object(s), ${nj} blob(s) of B joining pieces of A, ${na} object(s) added (objects of A by ${method})`;
       resEl.classList.add('trios');
-      $('#inf-inst-msg').textContent = [prev, `A corrected by B (${method}): ${n} object(s), ${nj} blob(s) of B joining pieces of A, ${na} object(s) added · combined.csv in the zip`].filter(Boolean).join(' · ');
+      $('#inf-inst-msg').textContent = [prev, `A corrected by B: ${st.combinedText} · combined.csv in the zip`].filter(Boolean).join(' · ');
     } catch (e) { $('#inf-inst-msg').textContent = prev; toast(e.message, true); }
   }
   function removeCombined() {
@@ -636,11 +637,15 @@
             inst: p._inst ? await toDataURL(p._inst.src) : null,
           });
         }
-        images.push({ name: c._name, width: it0.width, height: it0.height, img, panes });
+        // A corrected by B, when shown: its picture of the objects
+        const pc = st.combined && c._panes.find(q => q._combined && q._inst);
+        const combined = pc ? { stats: $('.stats', pc).textContent, objects: $('.inst-cap', pc).textContent, inst: await toDataURL(pc._inst.src) } : null;
+        images.push({ name: c._name, width: it0.width, height: it0.height, img, panes, combined });
       }
       const data = {
         title: title.trim(), date: stamp, models, images,
-        settings: { ...(st.runSettings || {}), objects: st.instInfo ? { ...st.instInfo, shown: st.show === 'objects' } : null },
+        settings: { ...(st.runSettings || {}), objects: st.instInfo ? { ...st.instInfo, shown: st.show === 'objects' } : null,
+          combined: st.combined ? st.combinedText : null },
       };
       // in a <script type="application/json">: no "<" in it, so it cannot end the script
       const json = JSON.stringify(data).replace(/</g, '\\u003c');
