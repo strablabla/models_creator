@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-here = Path(__file__).parent / "training"
+here = Path(__file__).parent / "training" / "yeast"
 count = int(sys.argv[1]) if len(sys.argv) > 1 else 100
 src = here / (sys.argv[2] if len(sys.argv) > 2 else "yeast_overlap_300imgs_training")
 dst = here / (sys.argv[3] if len(sys.argv) > 3 else f"yeast_nonoverlap_{count}imgs_training")

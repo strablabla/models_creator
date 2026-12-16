@@ -1,4 +1,4 @@
-"""Builds data_examples/training/celegans_overlap_200imgs_training/: synthetic
+"""Builds data_examples/training/celegans/celegans_overlap_200imgs_training/: synthetic
 brightfield images of C. elegans worms as in make_vers_celegans.py, but with
 worms that often cross each other, and masks of overlapping classes that keep
 them apart:
@@ -43,7 +43,7 @@ from make_vers_celegans import S, centerline, smooth_noise, speck
 
 OUT_SIZE = S  # the images written: 512 x 512, whatever the zoom out
 
-OUT = Path(__file__).resolve().parent / "training" / "celegans_overlap_200imgs_training"
+OUT = Path(__file__).resolve().parent / "training" / "celegans" / "celegans_overlap_200imgs_training"
 NAMES = ["Worm A", "Worm B", "Worm C", "Egg"]
 COLORS = ["#ff2d55", "#00e0ff", "#ffd23f", "#3ccf91"]
 WORMS, EGG = (1, 2, 3), 4
