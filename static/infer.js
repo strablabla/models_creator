@@ -76,7 +76,7 @@
     applyMode();
   });
   bus.on('use-model', name => { $('#inf-model').value = name; applyMode(); });
-  bus.on('tab', t => { if (t === 'infer') { refreshModels(); refreshDatasets(); } });
+  bus.on('tab', t => { if (t === 'infer') { refreshModels(); refreshDatasets(); refreshTestSets(); } });
 
   async function uploadModel(file) {
     if (!/\.(pt|pth|keras|h5|zip)$/i.test(file.name)) { toast('A .pt, .pth, .keras, .h5 file, or the .zip of an nnU-Net model, is needed', true); return; }
@@ -171,23 +171,63 @@
   setupDrop($('#img-drop'), files => run(files, true));
   $('#img-pick').addEventListener('change', e => { run(filesFromInput(e.target), true); e.target.value = ''; });
 
-  // ---------- a test set of the Data tab ----------
-  // the datasets whose name holds "test": all their images are added
+  // ---------- a test set: data_examples/tests, or the Data tab ----------
+  // the folders of data_examples/tests (by species: tests/celegans/…, tests/yeast/…),
+  // then the datasets of Data whose name holds "test": all their images are added
+  const testSets = { examples: [], data: [] };
+  function fillTestSets() {
+    const sel = $('#inf-ds'), cur = sel.value;
+    sel.innerHTML = '';
+    const groups = new Map();
+    for (const t of testSets.examples) {
+      const g = t.group || 'other';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push({ value: `ex:${t.path}`, label: `${t.name} (${t.count})` });
+    }
+    const data = testSets.data.map(d => ({ value: `ds:${d.name}`, label: `${d.name} (${d.count})` }));
+    const order = [...groups.keys()].sort((a, b) => (a === 'other') - (b === 'other') || a.localeCompare(b));
+    const all = [...order.map(g => [`tests / ${g}`, groups.get(g)]), ...(data.length ? [['Data', data]] : [])];
+    if (!all.length) { fillSelect(sel, [], null, 'No test set'); return; }
+    for (const [label, opts] of all) {
+      const og = document.createElement('optgroup');
+      og.label = label;
+      for (const v of opts) {
+        const o = document.createElement('option');
+        o.value = v.value; o.textContent = v.label;
+        og.appendChild(o);
+      }
+      sel.appendChild(og);
+    }
+    if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+  }
+  async function refreshTestSets() {
+    try { testSets.examples = await api('/api/test-sets'); } catch { testSets.examples = []; }
+    fillTestSets();
+  }
   bus.on('datasets', list => {
-    fillSelect($('#inf-ds'), list.filter(d => d.count && /test/i.test(d.name)).map(d => ({ value: d.name, label: `${d.name} (${d.count})` })),
-      $('#inf-ds').value, 'No test set in Data');
+    testSets.data = list.filter(d => d.count && /test/i.test(d.name));
+    fillTestSets();
   });
+  refreshTestSets();
   $('#inf-ds-add').addEventListener('click', async () => {
-    const ds = $('#inf-ds').value;
-    if (!ds) { toast('No dataset with "test" in its name in Data', true); return; }
+    const v = $('#inf-ds').value;
+    if (!v) { toast('No test set in data_examples/tests, nor in Data', true); return; }
+    const [kind, ref] = [v.slice(0, 2), v.slice(3)];
     try {
-      const names = (await api(`/api/datasets/${enc(ds)}/items`)).map(it => it.name);
-      if (!names.length) { toast(`No image in "${ds}"`, true); return; }
-      toast(`Loading the ${names.length} images of "${ds}"…`);
-      const files = await Promise.all(names.map(async n => {
-        const r = await fetch(`/api/datasets/${enc(ds)}/image/${enc(n)}`);
+      let list;   // [name of the file, url]
+      if (kind === 'ex') {
+        const t = testSets.examples.find(t => t.path === ref);
+        list = (t ? t.files : []).map(f => [f, `/api/test-sets/${ref.split('/').map(enc).join('/')}/image/${enc(f)}`]);
+      } else {
+        list = (await api(`/api/datasets/${enc(ref)}/items`)).map(it => [`${it.name}.png`, `/api/datasets/${enc(ref)}/image/${enc(it.name)}`]);
+      }
+      if (!list.length) { toast(`No image in "${ref}"`, true); return; }
+      toast(`Loading the ${list.length} images of "${ref}"…`);
+      const files = await Promise.all(list.map(async ([n, url]) => {
+        const r = await fetch(url);
         if (!r.ok) throw new Error(`${n}: ${r.statusText}`);
-        return { file: new File([await r.blob()], `${n}.png`, { type: 'image/png' }), path: `${n}.png` };
+        const b = await r.blob();
+        return { file: new File([b], n, { type: b.type }), path: n };
       }));
       run(files, true);
     } catch (e) { toast(e.message, true); }

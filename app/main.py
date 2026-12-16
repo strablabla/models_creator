@@ -104,6 +104,49 @@ def datasets():
     return storage.list_datasets()
 
 
+# ---------------- test sets of data_examples/tests ----------------
+
+TESTS = Path(__file__).resolve().parent.parent / "data_examples" / "tests"
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
+
+
+def _test_images(d: Path):
+    """The images of a test set: its imgs/ folder, or the folder itself."""
+    src = d / "imgs" if (d / "imgs").is_dir() else d
+    return sorted(f for f in src.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXT)
+
+
+@app.get("/api/test-sets")
+def test_sets():
+    """The folders of data_examples/tests holding images, one level down
+    (tests/<set>) or two (tests/<species>/<set>)."""
+    out = []
+    if not TESTS.is_dir():
+        return out
+    for d in sorted(TESTS.iterdir()):
+        if not d.is_dir():
+            continue
+        sets = [d] if (d / "imgs").is_dir() else [s for s in sorted(d.iterdir()) if s.is_dir()]
+        for s in sets:
+            n = len(_test_images(s))
+            if n:
+                rel = s.relative_to(TESTS).as_posix()
+                out.append({"path": rel, "group": d.name if s != d else "", "name": s.name, "count": n,
+                            "files": [f.name for f in _test_images(s)]})
+    return out
+
+
+@app.get("/api/test-sets/{path:path}/image/{file}")
+def test_set_image(path: str, file: str):
+    d = (TESTS / path).resolve()
+    if not d.is_relative_to(TESTS.resolve()) or not d.is_dir():
+        raise HTTPException(404, "No such test set")
+    f = next((f for f in _test_images(d) if f.name == file), None)
+    if f is None:
+        raise HTTPException(404, f"No image {file!r}")
+    return FileResponse(f)
+
+
 @app.post("/api/datasets/{name}/files")
 async def upload_files(name: str, files: List[UploadFile] = File(...), kinds: List[str] = Form(...)):
     """One batch of a dropped folder. kinds[i] is 'img' or 'mask'."""
