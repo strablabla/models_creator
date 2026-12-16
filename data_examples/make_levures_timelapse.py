@@ -1,4 +1,4 @@
-"""Builds data_examples/levures_timelapse/: a synthetic brightfield timelapse
+"""Builds data_examples/training/levures_timelapse/: a synthetic brightfield timelapse
 of budding yeast (haploid Saccharomyces cerevisiae) growing on glucose, one
 image every 6 minutes for 2 hours (21 images, t = 0 to 120 min), starting
 from 3 cells.
@@ -42,8 +42,8 @@ lineage.csv: each cell, its mother, the time its bud appeared and the time
 it became a cell of its own (empty for the 3 starting cells).
 timelapse.gif: the sequence, with the time, to look at it.
 
-data_examples/levures_confluence is made with
-    data_examples/levures_confluence 2026 confluence
+data_examples/training/levures_confluence is made with
+    data_examples/training/levures_confluence 2026 confluence
 the same 3 cells as levures_timelapse, until confluence.
 """
 import csv
@@ -63,7 +63,7 @@ G1_MOTHER = 12.0                # min, G1 of a mother after a division
 BUDDED = 75.0                   # min, S + G2 + M
 MOTHER_SHARE = 0.1              # part of the growth kept by a budded mother
 CONFLUENT = 0.85                # part of the field covered by cells: confluence
-OUT = Path(__file__).resolve().parent / "levures_timelapse"
+OUT = Path(__file__).resolve().parent / "training" / "levures_timelapse"
 
 
 def radius_px(v):

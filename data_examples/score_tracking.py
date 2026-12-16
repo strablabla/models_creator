@@ -7,14 +7,14 @@ its dates and stays on it.
 
     python data_examples/score_tracking.py MODEL [FOLDER] [APP_URL]
 
-FOLDER defaults to data_examples/traces_9ch_test, APP_URL to
+FOLDER defaults to data_examples/tests/traces_9ch_test, APP_URL to
 http://127.0.0.1:8765. See docs/unet_tracking_tests.md."""
 import json, sys, urllib.request, uuid
 from pathlib import Path
 import tifffile
 
 model = sys.argv[1]
-T = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("data_examples/traces_9ch_test")
+T = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("data_examples/tests/traces_9ch_test")
 B = sys.argv[3].rstrip("/") if len(sys.argv) > 3 else "http://127.0.0.1:8765"
 
 

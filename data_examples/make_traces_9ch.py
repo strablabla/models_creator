@@ -1,4 +1,4 @@
-"""Builds data_examples/traces_9ch/: images of 9 channels, each channel a date
+"""Builds data_examples/training/traces_9ch/: images of 9 channels, each channel a date
 t = 0..8, with disks moving in the plane from one channel to the next; the
 mask of an image is the track of each disk, the area it sweeps from t = 0 to
 t = 8. Blobs seen in one channel only (noise, a cell passing by) are not in
@@ -14,8 +14,8 @@ masks/trace_NN.tif: the track labels (for the U-Net tracking), TYX, 9 x 512 x
 
     uv run data_examples/make_traces_9ch.py [count] [folder] [prefix] [seed]
 
-makes the test images of data_examples/traces_9ch_test with
-    6 data_examples/traces_9ch_test test 12345
+makes the test images of data_examples/tests/traces_9ch_test with
+    6 data_examples/tests/traces_9ch_test test 12345
 """
 import sys
 from pathlib import Path
@@ -25,7 +25,7 @@ import tifffile
 from PIL import Image
 
 S, T = 512, 9
-OUT = Path(__file__).resolve().parent / "traces_9ch"
+OUT = Path(__file__).resolve().parent / "training" / "traces_9ch"
 
 
 def disk(img, x, y, r, value):

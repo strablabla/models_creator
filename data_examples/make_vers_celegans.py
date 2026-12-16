@@ -1,4 +1,4 @@
-"""Builds data_examples/vers_celegans/: synthetic brightfield images of
+"""Builds data_examples/training/vers_celegans/: synthetic brightfield images of
 C. elegans worms, with their masks, to try a 2D U-Net.
 
 Each image has 2 to 5 worms (adults and larvae: long tapered tubes, darker
@@ -15,7 +15,7 @@ masks/worm_NN_mask.png: 0 / 255, the worms.
 With "classes" the masks hold 3 classes instead: 1 = adult, 2 = larva,
 3 = egg (0 = background; the dust is still background). data_examples/
 vers_celegans_classes is made with
-    10 data_examples/vers_celegans_classes 2026 classes
+    10 data_examples/training/vers_celegans_classes 2026 classes
 (the same images as vers_celegans).
 """
 import sys
@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 S = 512
-OUT = Path(__file__).resolve().parent / "vers_celegans"
+OUT = Path(__file__).resolve().parent / "training" / "vers_celegans"
 
 
 def smooth_noise(rng, shape, scale):
