@@ -22,6 +22,7 @@ Two tasks for 2D datasets:
   with those displacements is done by tracking.link_unet.
 """
 import random
+import shutil
 import threading
 import time
 import zipfile
@@ -312,6 +313,29 @@ class Counts:
 END_STATES = ("done", "stopped", "error")
 
 
+def copy_model(name: str) -> str:
+    """Copies the model (file, or nnU-Net folder) and its .json to the folder of
+    Settings > Models, if one is set. Returns the end of the message to show."""
+    folder = settings.get().get("copy_dir")
+    if not folder:
+        return ""
+    try:
+        dest = Path(folder)
+        if not dest.is_dir():
+            raise FileNotFoundError(f"no folder {dest}")
+        src = storage.model_path(name)
+        if src.is_dir():
+            shutil.copytree(src, dest / src.name, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dest / src.name)
+        meta = storage.model_meta_path(name)
+        if meta.exists() and meta != src:
+            shutil.copy2(meta, dest / meta.name)
+        return f" · copied to {dest / src.name}"
+    except Exception as e:
+        return f" · not copied ({e})"
+
+
 class Trainer:
     def __init__(self):
         self.lock = threading.Lock()
@@ -426,7 +450,8 @@ class Trainer:
                     pass
             reached = f", reached after {fmt_duration(best['elapsed'])}" if best.get("elapsed") is not None else ""
             self.set(message=f"{self.status['message']} · {fmt_duration(total)} of training"
-                             f"{' in all' if self.status.get('prev_seconds') else ''} (best model at epoch {best['epoch']}{reached})")
+                             f"{' in all' if self.status.get('prev_seconds') else ''} (best model at epoch {best['epoch']}{reached})"
+                             f"{copy_model(cfg['model_name'])}")
 
     def _train(self, cfg):
         if cfg["framework"] == "nnunet":

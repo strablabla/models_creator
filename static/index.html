@@ -517,6 +517,21 @@
     </div>
 
     <div class="panel">
+      <h2>Models</h2>
+      <div class="setting">
+        <div><div class="s-title">Copy after training</div>
+          <div class="muted small">At the end of each training, the model (with its .json) is also copied to this folder
+            of the computer the application runs on, e.g. a shared or backed-up drive. It stays in the application too.
+            Empty = no copy.</div></div>
+        <div class="group copy-dir">
+          <input type="text" id="set-copy-dir" placeholder="C:\Users\…\models" spellcheck="false">
+          <button class="btn" id="set-copy-dir-save">Save</button>
+          <button class="btn" id="set-copy-dir-clear" title="No copy">Clear</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
       <h2>Network</h2>
       <div class="setting">
         <div><div class="s-title">Access</div>
