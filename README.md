@@ -215,7 +215,9 @@ network trained on full-size worms gets F1 0.29 on them.
 `make_celegans_overlap.py 150 folder 2027 6`, a field 6 times wider drawn at 3072 px, the
 worms half the size of zoom 3 (adults about 53 px long, 5 px wide), 150 images holding
 22239 worms, 13037 of them lying across another one (about 5 s an image, each worm, egg
-and speck being computed over its own box only).
+and speck being computed over its own box only). `data_examples/tests/celegans/celegans_overlap_zoom6_test_33imgs/`
+holds 33 other images to test it (`make_celegans_overlap.py 33 folder 3333 6`, 5187 worms,
+3041 lying across another one).
 
 *Images of N channels*: a TIFF of 2, 4, 9… channels (not RGB) keeps its channels, and the
 U-Net trained on it takes N channels in. Every axis besides Y and X counts as channels: the
