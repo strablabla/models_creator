@@ -385,8 +385,9 @@ saved after each improvement. At the end, nnU-Net predicts the whole validation 
 with the best model and gives their Dice. Its log can be unfolded under the curves.
 
 **Inference**: choose a model, or drop a `.pt`, `.keras`, `.h5` file or the `.zip` of an
-nnU-Net model, then drop images, or pick a test set put in Data (the datasets whose name holds
-"test") and **Add** all its images.
+nnU-Net model, then drop images, or pick a test set and **Add** all its images: the folders of
+`data_examples/tests/`, listed by species (`celegans/`, `yeast/`, the others last), read where
+they are, then the datasets of Data whose name holds "test".
 They can be of any size: the prediction is made at 512×512, then brought back to the image's
 size. Results show as a mosaic, or stacked with a before/after slider. Image size (slider or
 Ctrl + wheel), opacity, color and threshold can be adjusted. **Zoom**: Shift + wheel on an image
