@@ -642,11 +642,16 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
 
     def recolor(logits, y):
         """Interchangeable classes: each object of the truth takes the class
-        of its group the network gives it most (neighbors apart)."""
+        of its group the network gives it most (neighbors apart), from its
+        sigmoids: the network only has to keep one class along each object and
+        differ from its neighbors, whatever the class (a rule by position, from
+        the top, would make the class of an object depend on objects far away:
+        long worms crossing in chains could not learn it)."""
         if not groups:
             return y
         t = y.cpu().numpy()
-        return torch.from_numpy(np.stack([instances.recolor(t[i], None, groups) for i in range(len(t))])).to(y.device)
+        p = torch.sigmoid(logits.detach()).float().cpu().numpy()
+        return torch.from_numpy(np.stack([instances.recolor(t[i], p[i], groups) for i in range(len(t))])).to(y.device)
 
     def count_objects(c, logits, y):
         """Validation: objects found (IoU > 0.5), from the classes of the groups."""
