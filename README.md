@@ -168,7 +168,8 @@ blob per object, as `yeast_nonoverlap_100imgs_training`), corrects them. Each bl
 to the object of A it shares most pixels with, which takes it (union); the other objects of
 A lose its pixels, so an object A cut in pieces becomes one again; two blobs of B in one
 object of A both go to it; a blob touching no object of A is a new object. A third picture
-shows the result, and the zip holds `combined/` and `combined.csv`. With the 300-image
+shows the result, the zip holds `combined/` and `combined.csv`, and the HTML export
+adds it as a third picture on each image, with a line in its Models tab. With the 300-image
 model as A and the non-overlap one as B, the false objects drop by a third (38 to 26 on the
 12 test images, 102 to 64 on the 30), F1 0.949 to 0.958 and 0.945 to 0.957, the cells
 gaining most. `data_examples/yeast_overlap_test_12imgs/` holds 12 other images to
