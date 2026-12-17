@@ -14,6 +14,7 @@ DEFAULTS = {
     "network": "local",       # local (this computer only) | open (other computers too)
     "idle_stop": 120,         # s without any open page before the server stops (0 = never), see lifecycle.py
     "copy_dir": "",           # a folder the model is copied to at the end of each training ("" = none)
+    "save_optimizer": True,   # PyTorch models keep their Adam state, for Continue (files about 3 times bigger)
 }
 CHOICES = {
     "theme": ("dark", "light", "system"),
@@ -54,6 +55,8 @@ def update(changes: dict) -> dict:
             raise ValueError("threads must be between 0 and 256")
         if k == "idle_stop" and (isinstance(v, bool) or not isinstance(v, int) or not (v == 0 or 60 <= v <= 86400)):
             raise ValueError("idle_stop must be 0 (never) or between 60 and 86400 s")
+        if k == "save_optimizer" and not isinstance(v, bool):
+            raise ValueError("save_optimizer must be true or false")
         if k == "copy_dir":
             if not isinstance(v, str):
                 raise ValueError("copy_dir must be a folder path")
