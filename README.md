@@ -218,6 +218,19 @@ worms half the size of zoom 3 (adults about 53 px long, 5 px wide), 150 images h
 and speck being computed over its own box only). `data_examples/tests/celegans/celegans_overlap_zoom6_test_33imgs/`
 holds 33 other images to test it (`make_celegans_overlap.py 33 folder 3333 6`, 5187 worms,
 3041 lying across another one).
+`data_examples/tests/celegans/celegans_timelapse_zoom6_50imgs/` is a timelapse of the same
+zoom-6 worms crawling on agar: 50 images, one a second (`make_celegans_timelapse.py`, seed
+4242). The head sweeps from side to side and the body follows its track (a wavelength of
+about 0.65 body length); adults go about 0.2 mm/s, larvae 0.1 mm/s; about 1.5 reversals a
+minute, 2 to 5 s each; worms crawl over each other, and come in and leave the field (320
+worms seen, 87 of them in all 50 images; an adult moves about 10 px an image). Each image
+has its masks of overlapping classes as above, a worm keeping its class while no neighbor
+takes it (classes.json), so the overlap models can be tested on it image by image; `ids/`
+holds the number of each worm, the same in every image (16-bit, the one on top where two
+cross), `tracks.csv` each worm in each image (class, head, centre, area, backing up), and
+`timelapse.gif` the sequence. Three classes do not always suffice when worms move: about 5
+worms in an image (2 %) touch a neighbor of the same class (259 in the 50 images).
+`make_celegans_timelapse.py [frames] [folder] [seed] [zoom out] [every]` makes others.
 
 *Images of N channels*: a TIFF of 2, 4, 9… channels (not RGB) keeps its channels, and the
 U-Net trained on it takes N channels in. Every axis besides Y and X counts as channels: the
