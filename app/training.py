@@ -664,6 +664,7 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
             to = [m for m, _, g in instances.objects(t[i], groups, min_size=1) if g is not None]
             c.add_objects(*instances.match(po, to))
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
+    resumed = resume_optimizer(opt, cfg) if cfg.get("continue") else None
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(cfg["epochs"], 1))
     bs = cfg["batch_size"]
     batches = (len(train) + bs - 1) // bs
@@ -675,8 +676,11 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
                         + (f", {cfg['in_channels']} channels" if cfg.get("in_channels", 3) != 3 and not tracking else "")
                         + (f", {nc} {'overlapping ' if overlap else ''}classes" if nc > 1 else "")
                         + (f", interchangeable {' | '.join('-'.join(str(k + 1) for k in g) for g in groups)}" if groups else "")
-                        + (" · U-Net tracking, a window of 3 dates" if tracking else ""))
+                        + (" · U-Net tracking, a window of 3 dates" if tracking else "")
+                        + {True: " · Adam state resumed", False: " · Adam state not in the model: restarted"}
+                        .get(resumed, ""))
     out_path = storage.MODELS / f"{cfg['model_name']}.pt"
+    keep_opt = settings.get()["save_optimizer"]
 
     def save(best, history):
         ckpt = {
@@ -687,6 +691,8 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
             "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
             "meta": trainer.meta(cfg, best, history),
         }
+        if keep_opt:  # Adam's moments at this epoch, so that a continued training goes on from them
+            ckpt["optimizer"] = _to_cpu(opt.state_dict())
         tmp = out_path.with_suffix(".tmp")
         torch.save(ckpt, tmp)
         tmp.replace(out_path)
@@ -726,6 +732,37 @@ def _train_torch(trainer, cfg, train, val, batch, rng):
                 count_objects(va, logits, y)
         trainer.end_epoch(epoch, tr, va, opt.param_groups[0]["lr"], save)
     return out_path
+
+
+def _to_cpu(obj):
+    if isinstance(obj, torch.Tensor):
+        return obj.detach().cpu()
+    if isinstance(obj, dict):
+        return {k: _to_cpu(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_to_cpu(v) for v in obj]
+    return obj
+
+
+def resume_optimizer(opt, cfg):
+    """A continued training: Adam takes back its moments (the running means
+    of the gradients and of their squares) from the model's checkpoint, as at
+    its best epoch, so its first steps are as calibrated as its last ones;
+    the learning rate stays the one asked (the checkpoint's is the end of
+    its cosine schedule, about 0). True when resumed, False when the model
+    holds no optimizer state (saved before) or one that does not fit."""
+    try:
+        obj = torch.load(str(storage.model_path(cfg["init_model"])), map_location="cpu", weights_only=True)
+        state = obj.get("optimizer") if isinstance(obj, dict) else None
+        if not state:
+            return False
+        opt.load_state_dict(state)
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return False
+    for g in opt.param_groups:
+        g["lr"] = cfg["lr"]
+        g.pop("initial_lr", None)   # the scheduler sets it again, from lr
+    return True
 
 
 # ---------------- starting from an existing model ----------------

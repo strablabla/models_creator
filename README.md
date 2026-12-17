@@ -338,7 +338,14 @@ further, from its own weights and under its own name: its epoch numbers, curves 
 on (epochs 31 to 60 after 30), and it is replaced only by an epoch better than its best one
 (validation loss), so a continuation that does not help leaves it as it was. Choose how many
 more epochs, and perhaps a smaller learning rate. Change the name to keep it and make a new
-model instead (that is "Start from" below).
+model instead (that is "Start from" below). A PyTorch model also holds the state of its Adam
+optimizer at its best epoch (the running means of the gradients and of their squares): a
+continuation takes it back, so its first steps are as calibrated as the last ones, the
+learning rate being the one of the form (the cosine schedule starts again from it, down to 0
+at the last epoch; about 10 times less than the first training's goes on smoothly). The
+training says "Adam state resumed"; models saved before hold no such state (Adam restarts).
+The file is about 3 times bigger (the 2 moments of each weight): **Settings › Models ›
+Optimizer state** can leave it out of the models trained from then on (on by default).
 
 *Scores of a saved model*: each model card gives the validation metrics of its best epoch
 (the weights it holds): loss, IoU (mean IoU with classes), objects found and their F1 with

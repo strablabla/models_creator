@@ -529,6 +529,16 @@
           <button class="btn" id="set-copy-dir-clear" title="No copy">Clear</button>
         </div>
       </div>
+      <div class="setting">
+        <div><div class="s-title">Optimizer state</div>
+          <div class="muted small">PyTorch models also keep the state of their Adam optimizer, so that <b>Continue</b>
+            goes on from it (its first steps as calibrated as the last ones). Their files are about 3 times bigger.
+            For the models trained from now on.</div></div>
+        <div class="group seg" id="set-save-optimizer">
+          <button data-v="true">Keep</button>
+          <button data-v="false">Don&#39;t keep</button>
+        </div>
+      </div>
     </div>
 
     <div class="panel">
