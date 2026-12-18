@@ -198,6 +198,19 @@ with one-class masks for a simple U-Net (one output): only the parts of a cell o
 no other object covers, parted from every neighbor by a band of background (2 pixels on each
 side), each object being exactly one blob (its largest piece; one almost hidden under others
 is dropped). `make_yeast_nonoverlap.py 100` (seed 100; a 5th argument sets the gap).
+`data_examples/tests/yeast/yeast_timelapse_50imgs/` is a timelapse to try the overlap models on a
+sequence: yeast drawn as the overlap sets (same look, same 6 classes, the cells the same size)
+growing on an agar pad as in `make_levures_timelapse.py` (the population doubling in about 90
+min, axial budding, the cells pushed by their neighbors). 50 images, one every 5 minutes
+(`make_yeast_timelapse.py`, seed 5050): 20 cells scattered at t = 0, each at its own point of
+the cycle, grow into microcolonies, 100 cells and 76 buds covering 39 % of the field at 4 h 05.
+Each cell keeps its class from image to image when no neighbor has it (no two neighbors of the
+same class in any image); `ids/` numbers the cells for tracking (a bud has the number of the
+daughter it becomes), with `tracks.csv` and `lineage.csv`. The model trained on the 300 images
+finds 3761 of the 4123 objects of the 50 images (F1 0.89 at IoU 0.5, 0.92 corrected by the
+non-overlap model). Its errors are mostly the buds grown big, close to division: of the buds
+12 px in radius or more, larger than most buds of the training sets, it takes 332 of 518 for
+cells, while it finds 1028 of the 1167 smaller ones.
 `data_examples/training/celegans/celegans_overlap_200imgs_training/` gives worms that cross each other
 (`make_celegans_overlap.py`, 200 images, seed 2027). It has 4 overlapping classes: Worm A,
 Worm B and Worm C, interchangeable (group 1-3), and Egg. The images hold 985 worms, 582 of
