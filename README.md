@@ -218,6 +218,9 @@ worms half the size of zoom 3 (adults about 53 px long, 5 px wide), 150 images h
 and speck being computed over its own box only). `data_examples/tests/celegans/celegans_overlap_zoom6_test_33imgs/`
 holds 33 other images to test it (`make_celegans_overlap.py 33 folder 3333 6`, 5187 worms,
 3041 lying across another one).
+`data_examples/training/celegans/celegans_overlap_zoom6_300imgs_training/` doubles it:
+`make_celegans_overlap.py 300 folder 2027 6`, the same seed, so its first 150 images are those
+of the 150-image set; 300 images holding 44459 worms, 26072 of them lying across another one.
 `data_examples/tests/celegans/celegans_timelapse_zoom6_50imgs/` is a timelapse of the same
 zoom-6 worms crawling on agar: 50 images, one a second (`make_celegans_timelapse.py`, seed
 4242). The head sweeps from side to side and the body follows its track (a wavelength of
